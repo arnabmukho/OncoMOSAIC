@@ -1,0 +1,49 @@
+# Default analysis parameters (all overridable via --config or the GUI).
+mode: [germline, somatic]        # any of: germline, somatic
+threads: auto                    # auto = all physical cores minus one
+max_memory_gb: auto              # auto = 80% of available RAM
+keep_intermediates: false        # delete trimmed FASTQ / unsorted BAM as soon as consumed
+deterministic: true              # cross-platform reproducibility settings
+seed: 42
+targets_bed: null                # BED for WES/targeted; restricts calling and QC
+interval_padding: 100
+
+qc:
+  fastp:
+    qualified_quality_phred: 20
+    length_required: 36
+    detect_adapter_for_pe: true
+    cut_right: true
+    cut_right_mean_quality: 20
+
+dna:
+  aligner: bwa-mem
+  bwa_batch_size: 100000000      # -K fixed => thread-count-independent output
+  mark_duplicates: true
+  bqsr: true
+  germline:
+    caller: haplotypecaller
+    filter: hard                 # hard | vqsr (vqsr needs >=30 WES / 1 WGS samples)
+  somatic:
+    callers: [mutect2, varscan2] # consensus reported in addition to per-caller calls
+    min_vaf: 0.05
+    min_depth_tumor: 10
+    min_depth_normal: 8
+    tumor_only_allowed: true
+
+rna:
+  aligner: hisat2
+  strandedness: auto             # auto | unstranded | forward | reverse
+  counts: htseq                  # gene-level raw counts on GENCODE gene_id
+  feature_type: exon
+  min_mapq: 10
+  outputs: [counts, tpm, fpkm]
+
+methylation:
+  normalization: noob            # noob | funnorm | quantile | swan
+  detection_p: 0.01
+  max_failed_fraction: 0.1
+  drop_snp_probes: true
+  drop_xy_probes: false
+  drop_cross_reactive: true
+  outputs: [beta, mvalue]

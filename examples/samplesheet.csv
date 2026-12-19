@@ -1,0 +1,5 @@
+sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
+P01_T,P01,tumor,WES,data/P01_T_R1.fastq.gz,data/P01_T_R2.fastq.gz,
+P01_N,P01,normal,WES,data/P01_N_R1.fastq.gz,data/P01_N_R2.fastq.gz,
+P01_RNA,P01,tumor,RNA,data/P01_RNA_R1.fastq.gz,data/P01_RNA_R2.fastq.gz,
+P01_MET,P01,tumor,METH450K,,,idat/203456780001_R01C01

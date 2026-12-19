@@ -1,0 +1,16 @@
+# Reference bundle (downloaded once on first run, verified by sha256).
+build: GRCh38
+genome: GRCh38.primary_assembly.genome.fa        # GENCODE primary assembly
+annotation: gencode.v49.primary_assembly.annotation.gtf
+gencode_release: 49
+known_sites:
+  dbsnp: Homo_sapiens_assembly38.dbsnp138.vcf.gz
+  mills: Mills_and_1000G_gold_standard.indels.hg38.vcf.gz
+  known_indels: Homo_sapiens_assembly38.known_indels.vcf.gz
+  gnomad: af-only-gnomad.hg38.vcf.gz
+  pon: 1000g_pon.hg38.vcf.gz
+  common_biallelic: small_exac_common_3.hg38.vcf.gz
+indexes:
+  bwa: bwa/GRCh38
+  hisat2: hisat2/GRCh38
+bundle_release_tag: reference-GRCh38-gencode49

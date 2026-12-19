@@ -1,0 +1,91 @@
+from pathlib import Path
+
+import pytest
+
+from oncomosaic import pipeline, samplesheet
+from oncomosaic.config import load_config
+from oncomosaic.reference import Reference
+from oncomosaic.workflows import rna
+
+SHEET = """sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
+T1,P1,tumor,WES,t1.fq.gz,t2.fq.gz,
+N1,P1,normal,WES,n1.fq.gz,n2.fq.gz,
+T2,P2,tumor,WGS,x1.fq.gz,,
+R1,P1,tumor,RNA,r1.fq.gz,r2.fq.gz,
+M1,P1,tumor,METHEPIC,,,idat/S_R01C01
+"""
+
+
+def write(tmp_path, text=SHEET):
+    p = tmp_path / "s.csv"
+    p.write_text(text)
+    return p
+
+
+def test_load_and_pairs(tmp_path):
+    sh = samplesheet.load(write(tmp_path), check_files=False)
+    assert len(sh.samples) == 5
+    pairs = {t.sample: (n.sample if n else None) for t, n in sh.tumor_normal_pairs()}
+    assert pairs == {"T1": "N1", "T2": None}
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ("T1,P1,tumour,WES,a,,", "type must be"),
+    ("T1,P1,tumor,XYZ,a,,", "unknown assay"),
+    ("T1,P1,tumor,WES,,,", "fastq_1 required"),
+    ("T1,P1,tumor,METH450K,,,", "idat_prefix"),
+])
+def test_validation_errors(tmp_path, bad, msg):
+    p = write(tmp_path, "sample,patient,type,assay,fastq_1,fastq_2,idat_prefix\n" + bad + "\n")
+    with pytest.raises(samplesheet.SamplesheetError, match=msg):
+        samplesheet.load(p, check_files=False)
+
+
+def test_missing_files_detected(tmp_path):
+    with pytest.raises(samplesheet.SamplesheetError, match="file not found"):
+        samplesheet.load(write(tmp_path))
+
+
+def test_dry_run_graph(tmp_path, monkeypatch):
+    monkeypatch.setattr("oncomosaic.tools.find", lambda n: n)
+    for mod in ("dna", "rna", "preprocess"):
+        monkeypatch.setattr(f"oncomosaic.workflows.{mod}.find", lambda n: n)
+    monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
+    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda: "Rscript")
+    cfg = load_config(overrides={"threads": 2, "max_memory_gb": 8})
+    sh = samplesheet.load(write(tmp_path), check_files=False)
+    r = pipeline.build(sh, cfg, Reference(cfg, tmp_path / "ref"), tmp_path / "out", dry_run=True)
+    names = {t.name for t in r.tasks}
+    assert {"bwa_T1", "mutect2_T1_vs_N1", "varscan2_T1_vs_N1", "consensus_T1_vs_N1",
+            "haplotypecaller_N1", "haplotypecaller_T2", "mutect2_T2_tumor_only",
+            "hisat2_R1", "rna_matrices", "methylation_METHEPIC"} <= names
+    assert "haplotypecaller_T1" not in names      # germline only from the matched normal
+
+
+def test_mode_germline_only(tmp_path, monkeypatch):
+    monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
+    for mod in ("dna", "rna", "preprocess"):
+        monkeypatch.setattr(f"oncomosaic.workflows.{mod}.find", lambda n: n)
+    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda: "Rscript")
+    cfg = load_config(overrides={"mode": "germline", "threads": 1, "max_memory_gb": 4})
+    sh = samplesheet.load(write(tmp_path), check_files=False)
+    r = pipeline.build(sh, cfg, Reference(cfg, tmp_path), tmp_path / "o", dry_run=True)
+    assert not any(t.name.startswith(("mutect2", "varscan2")) for t in r.tasks)
+
+
+def test_tpm_math(tmp_path):
+    gtf = tmp_path / "g.gtf"
+    gtf.write_text(
+        'chr1\tX\texon\t1\t1000\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "protein_coding";\n'
+        'chr1\tX\texon\t500\t1500\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "protein_coding";\n'
+        'chr1\tX\texon\t5001\t7000\t.\t-\t.\tgene_id "B"; gene_name "GB"; gene_type "lncRNA";\n')
+    lengths, names, types = rna.gene_info(gtf)
+    assert lengths == {"A": 1500, "B": 2000}
+    raw = tmp_path / "c.txt"
+    raw.write_text("A\t150\nB\t400\n__no_feature\t9\n")
+    out = tmp_path / "s.counts.tsv"
+    rna.write_expression(raw, out, lengths, names, types, "reverse")
+    rows = [l.split("\t") for l in out.read_text().splitlines()[1:]]
+    tpm = {r[0]: float(r[5]) for r in rows}
+    assert abs(sum(tpm.values()) - 1e6) < 1
+    assert abs(tpm["A"] / tpm["B"] - (150 / 1.5) / (400 / 2.0)) < 1e-3

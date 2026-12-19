@@ -1,0 +1,141 @@
+"""WES / WGS / targeted: BWA-MEM -> sort -> markdup -> BQSR -> germline & somatic calling."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..reference import Reference
+from ..runner import Runner, Task
+from ..tools import find, java_jar
+from . import preprocess
+from .. import vcfutil
+
+
+def gatk(cfg: dict, *args) -> list:
+    mem = max(2, min(cfg["max_memory_gb"] - 1, 16))
+    jar = java_jar("gatk-package-local.jar")
+    return [jar[0], f"-Xmx{mem}g", *jar[1:], *args]
+
+
+def intervals(cfg: dict) -> list:
+    bed = cfg.get("targets_bed")
+    return ["-L", bed, "-ip", cfg["interval_padding"]] if bed else []
+
+
+def align(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
+    t1, t2 = preprocess.add(r, s, cfg, out)
+    adir = out / "alignment" / s.sample
+    th = cfg["threads"]
+    rg = f"@RG\\tID:{s.sample}\\tSM:{s.sample}\\tPL:ILLUMINA\\tLB:{s.sample}"
+    sam = adir / f"{s.sample}.unsorted.sam"
+    # -K fixes the batch size => byte-identical output regardless of thread count / platform.
+    bwa = [find("bwa"), "mem", "-t", th, "-K", cfg["dna"]["bwa_batch_size"], "-Y", "-R", rg,
+           ref.bwa_index, t1] + ([t2] if t2 else [])
+    r.add(Task(f"bwa_{s.sample}", [sam], inputs=[t1] + ([t2] if t2 else []),
+               cmds=[bwa], stdout=sam, temp=[sam]))
+    fix = adir / f"{s.sample}.fixmate.bam"
+    srt = adir / f"{s.sample}.sorted.bam"
+    md = adir / f"{s.sample}.markdup.bam"
+    st = find("samtools")
+    mem = f"{max(256, int(cfg['max_memory_gb'] * 1024 * 0.5 / th))}M"
+    r.add(Task(f"sort_{s.sample}", [srt], inputs=[sam], temp=[fix, srt], cmds=[
+        [st, "fixmate", "-m", "-@", th, sam, fix],
+        [st, "sort", "-@", th, "-m", mem, "-T", adir / "tmp", "-o", srt, fix]]))
+    r.add(Task(f"markdup_{s.sample}", [md], inputs=[srt], temp=[md], cmds=[
+        [st, "markdup", "-@", th, "-s", "-f", adir / "markdup.stats.txt", srt, md],
+        [st, "index", md]]))
+    if not cfg["dna"]["bqsr"]:
+        return md
+    table = adir / f"{s.sample}.recal.table"
+    final = adir / f"{s.sample}.bam"
+    r.add(Task(f"bqsr_{s.sample}", [final], inputs=[md], cmds=[
+        gatk(cfg, "BaseRecalibrator", "-I", md, "-R", ref.fasta, "-O", table,
+             "--known-sites", ref.known("dbsnp"), "--known-sites", ref.known("mills"),
+             "--known-sites", ref.known("known_indels"), *intervals(cfg)),
+        gatk(cfg, "ApplyBQSR", "-I", md, "-R", ref.fasta, "--bqsr-recal-file", table,
+             "-O", final, "--create-output-bam-index", "true"),
+        [st, "flagstat", "-@", th, final]],
+        stdout=adir / f"{s.sample}.flagstat.txt"))
+    return final
+
+
+def germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    d = out / "variants" / "germline" / s.sample
+    raw = d / f"{s.sample}.haplotypecaller.vcf.gz"
+    filt = d / f"{s.sample}.germline.filtered.vcf.gz"
+    # Java pair-HMM + single thread: identical calls on every CPU/OS.
+    r.add(Task(f"haplotypecaller_{s.sample}", [raw], inputs=[bam], cmds=[
+        gatk(cfg, "HaplotypeCaller", "-R", ref.fasta, "-I", bam, "-O", raw,
+             "--dbsnp", ref.known("dbsnp"), "--pair-hmm-implementation", "LOGLESS_CACHING",
+             "--smith-waterman", "JAVA", *intervals(cfg))]))
+    snp, ind = d / "snp.vcf.gz", d / "indel.vcf.gz"
+    r.add(Task(f"germline_filter_{s.sample}", [filt], inputs=[raw], temp=[snp, ind], cmds=[
+        gatk(cfg, "SelectVariants", "-V", raw, "-select-type", "SNP", "-O", snp),
+        gatk(cfg, "SelectVariants", "-V", raw, "-select-type", "INDEL", "-O", ind),
+        gatk(cfg, "VariantFiltration", "-V", snp, "-O", d / "snp.f.vcf.gz",
+             "--filter-name", "QD2", "--filter-expression", "QD < 2.0",
+             "--filter-name", "FS60", "--filter-expression", "FS > 60.0",
+             "--filter-name", "MQ40", "--filter-expression", "MQ < 40.0",
+             "--filter-name", "SOR3", "--filter-expression", "SOR > 3.0",
+             "--filter-name", "MQRS", "--filter-expression", "MQRankSum < -12.5",
+             "--filter-name", "RPRS", "--filter-expression", "ReadPosRankSum < -8.0"),
+        gatk(cfg, "VariantFiltration", "-V", ind, "-O", d / "indel.f.vcf.gz",
+             "--filter-name", "QD2", "--filter-expression", "QD < 2.0",
+             "--filter-name", "FS200", "--filter-expression", "FS > 200.0",
+             "--filter-name", "RPRS", "--filter-expression", "ReadPosRankSum < -20.0"),
+        gatk(cfg, "MergeVcfs", "-I", d / "snp.f.vcf.gz", "-I", d / "indel.f.vcf.gz", "-O", filt)]))
+
+
+def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Reference, out: Path) -> None:
+    pid = f"{t.sample}_vs_{n.sample}" if n else f"{t.sample}_tumor_only"
+    d = out / "variants" / "somatic" / pid
+    sc = cfg["dna"]["somatic"]
+    callers = sc["callers"]
+    produced = []
+    if "mutect2" in callers:
+        raw, f1r2 = d / "mutect2.raw.vcf.gz", d / "f1r2.tar.gz"
+        m2 = gatk(cfg, "Mutect2", "-R", ref.fasta, "-I", tbam, "-O", raw,
+                  "--germline-resource", ref.known("gnomad"), "--panel-of-normals", ref.known("pon"),
+                  "--f1r2-tar-gz", f1r2, "--pair-hmm-implementation", "LOGLESS_CACHING",
+                  "--smith-waterman", "JAVA", *intervals(cfg))
+        if nbam:
+            m2 += ["-I", nbam, "-normal", n.sample]
+        pile_t = d / "tumor.pileups.table"
+        cont = [gatk(cfg, "GetPileupSummaries", "-I", tbam, "-V", ref.known("common_biallelic"),
+                     "-L", cfg.get("targets_bed") or ref.known("common_biallelic"), "-O", pile_t)]
+        cc = ["CalculateContamination", "-I", pile_t, "-O", d / "contamination.table",
+              "--tumor-segmentation", d / "segments.table"]
+        if nbam:
+            pile_n = d / "normal.pileups.table"
+            cont.append(gatk(cfg, "GetPileupSummaries", "-I", nbam, "-V", ref.known("common_biallelic"),
+                             "-L", cfg.get("targets_bed") or ref.known("common_biallelic"), "-O", pile_n))
+            cc += ["-matched", pile_n]
+        final = d / f"{pid}.mutect2.filtered.vcf.gz"
+        r.add(Task(f"mutect2_{pid}", [final], inputs=[tbam] + ([nbam] if nbam else []), cmds=[
+            m2,
+            gatk(cfg, "LearnReadOrientationModel", "-I", f1r2, "-O", d / "orientation.tar.gz"),
+            *cont, gatk(cfg, *cc),
+            gatk(cfg, "FilterMutectCalls", "-R", ref.fasta, "-V", raw, "-O", final,
+                 "--contamination-table", d / "contamination.table",
+                 "--tumor-segmentation", d / "segments.table",
+                 "--ob-priors", d / "orientation.tar.gz")]))
+        produced.append(final)
+    if "varscan2" in callers and nbam:
+        vs = java_jar("VarScan.jar")
+        st = find("samtools")
+        mp = d / "normal_tumor.mpileup"
+        reg = ["-l", cfg["targets_bed"]] if cfg.get("targets_bed") else []
+        base = d / "varscan"
+        final = d / f"{pid}.varscan2.vcf.gz"
+        r.add(Task(f"varscan2_{pid}", [final], inputs=[tbam, nbam], temp=[mp], cmds=[
+            [st, "mpileup", "-B", "-q", "20", "-Q", "20", "-f", ref.fasta, *reg, "-o", mp, nbam, tbam],
+            [*vs, "somatic", mp, base, "--mpileup", "1", "--output-vcf", "1",
+             "--min-coverage-normal", sc["min_depth_normal"], "--min-coverage-tumor", sc["min_depth_tumor"],
+             "--min-var-freq", sc["min_vaf"], "--strand-filter", "1"],
+            lambda b=base, f=final: vcfutil.merge_varscan(b, f)]))
+        produced.append(final)
+    if len(produced) >= 2:
+        cons = d / f"{pid}.consensus.vcf.gz"
+        r.add(Task(f"consensus_{pid}", [cons], inputs=produced, cmds=[
+            [find("bcftools"), "isec", "-n+2", "-w1", "-Oz", "-o", cons, *produced],
+            [find("bcftools"), "index", "-t", cons]]))
+
