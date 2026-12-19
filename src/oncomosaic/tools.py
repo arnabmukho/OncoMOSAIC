@@ -20,8 +20,16 @@ def bundle_dir() -> Path:
     return Path(os.environ.get("ONCOMOSAIC_TOOLS", app_root() / "tools"))
 
 
+ALIASES = {"hisat2": "hisat2-align-s", "hisat2-build": "hisat2-build-s"}
+
+
 def find(name: str) -> str:
     """Return the path of a native tool, preferring the bundled copy."""
+    if name == "java":
+        jre = bundle_dir() / "jre" / "bin" / f"java{EXE}"
+        if jre.exists():
+            return str(jre)
+    name = ALIASES.get(name, name)
     for cand in (bundle_dir() / "bin" / f"{name}{EXE}", bundle_dir() / "bin" / name):
         if cand.exists():
             return str(cand)
@@ -38,6 +46,15 @@ def java_jar(jar: str) -> list[str]:
     if not path.exists():
         raise FileNotFoundError(f"bundled jar not found: {path}")
     return [java, "-XX:+UseSerialGC", f"-Djava.io.tmpdir={os.environ.get('ONCOMOSAIC_TMP', '.')}", "-jar", str(path)]
+
+
+def fastqc(threads: int, outdir, fastqs) -> list:
+    """FastQC launched directly through the bundled JRE (no Perl wrapper needed on Windows)."""
+    d = bundle_dir() / "share" / "FastQC"
+    cp = os.pathsep.join([str(d), str(d / "*")])
+    return [find("java"), "-Xmx1g", "-Djava.awt.headless=true", f"-Dfastqc.output_dir={outdir}",
+            f"-Dfastqc.threads={threads}", "-Dfastqc.quiet=true", "-cp", cp,
+            "uk.ac.babraham.FastQC.FastQCApplication", *map(str, fastqs)]
 
 
 def rscript() -> str:

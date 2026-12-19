@@ -20,10 +20,12 @@ fastp$X -i r1.fq -I r2.fq -o t1.fq -O t2.fq -w 2 -j fp.json -h fp.html 2>/dev/nu
 bwa$X index ref.fa 2>/dev/null
 bwa$X mem -t 2 -K 100000000 -R '@RG\tID:s\tSM:s' ref.fa t1.fq t2.fq 2>/dev/null > a.sam
 samtools$X sort -@2 -o a.bam a.sam && samtools$X index a.bam
-samtools$X view a.bam | cut -f1-9 | md5sum | sed 's/^/bwa_alignments  /'
-bcftools$X mpileup -f ref.fa a.bam 2>/dev/null | bcftools$X call -mv 2>/dev/null | grep -v '^##' | md5sum | sed 's/^/bcftools_calls  /'
+samtools$X view a.bam | cut -f1-9 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/bwa_alignments  /'
+bcftools$X mpileup -f ref.fa a.bam 2>/dev/null | bcftools$X call -mv 2>/dev/null | grep -v '^##' | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/bcftools_calls  /'
 hisat2-build-s$X -q ref.fa hs
-hisat2-align-s$X -p 2 --reorder -x hs -1 t1.fq -2 t2.fq --no-unal 2>/dev/null | grep -v '^@' | cut -f1-9 | md5sum | sed 's/^/hisat2_alignments  /'
+hisat2-align-s$X -p 2 --reorder -x hs -1 t1.fq -2 t2.fq --no-unal 2>/dev/null | grep -v '^@' | cut -f1-9 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/hisat2_alignments  /'
 "$T/jre/bin/java$X" -version 2>&1 | head -1
 "$T/jre/bin/java$X" -jar "$T/share/gatk-package-local.jar" --version 2>&1 | grep -i 'version' | head -1
+mkdir -p fqc && "$T/jre/bin/java$X" -Djava.awt.headless=true -Dfastqc.output_dir=fqc -cp "$T/share/FastQC$([ -n "$X" ] && echo ';' || echo ':')$T/share/FastQC/*" uk.ac.babraham.FastQC.FastQCApplication r1.fq >/dev/null 2>&1
+test -f fqc/r1_fastqc.html && echo "fastqc ok"
 echo SMOKE_OK

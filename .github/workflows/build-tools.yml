@@ -10,9 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev unzip
       - run: bash packaging/tools/build.sh dist/tools
-      - run: bash packaging/tools/smoke.sh dist/tools
+      - run: CHECKSUMS="$PWD/checksums-linux.txt" bash packaging/tools/smoke.sh dist/tools
       - uses: actions/upload-artifact@v4
         with: {name: tools-linux-x64, path: dist/tools}
+      - uses: actions/upload-artifact@v4
+        with: {name: checksums-linux, path: checksums-linux.txt}
   windows:
     runs-on: windows-2022
     defaults:
@@ -30,6 +32,16 @@ jobs:
             mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-isa-l
             mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-tools-git
       - run: bash packaging/tools/build.sh dist/tools
-      - run: bash packaging/tools/smoke.sh dist/tools
+      - run: CHECKSUMS="$PWD/checksums-windows.txt" bash packaging/tools/smoke.sh dist/tools
       - uses: actions/upload-artifact@v4
         with: {name: tools-windows-x64, path: dist/tools}
+      - uses: actions/upload-artifact@v4
+        with: {name: checksums-windows, path: checksums-windows.txt}
+  parity:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: checksums-*, merge-multiple: true}
+      - name: Linux and Windows outputs must be identical
+        run: diff checksums-linux.txt checksums-windows.txt && cat checksums-linux.txt

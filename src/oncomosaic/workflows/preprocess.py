@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..runner import Runner, Task
-from ..tools import find
+from ..tools import fastqc, find
 
 
 def add(r: Runner, s, cfg: dict, out: Path) -> tuple[Path, Path | None]:
@@ -13,7 +13,7 @@ def add(r: Runner, s, cfg: dict, out: Path) -> tuple[Path, Path | None]:
     fdir = qdir / "fastqc"
     r.add(Task(f"fastqc_{s.sample}", [fdir], inputs=fqs,
                cmds=[lambda d=fdir: d.mkdir(parents=True, exist_ok=True),
-                     [find("fastqc"), "-q", "-t", "2", "-o", fdir, *fqs]]))
+                     fastqc(2, fdir, fqs)]))
     p = cfg["qc"]["fastp"]
     t1 = tdir / f"{s.sample}_R1.fastq.gz"
     t2 = tdir / f"{s.sample}_R2.fastq.gz" if s.fastq_2 else None
