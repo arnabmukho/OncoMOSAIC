@@ -26,6 +26,8 @@ hisat2-build-s$X -q ref.fa hs
 hisat2-align-s$X -p 2 --reorder -x hs -1 t1.fq -2 t2.fq --no-unal 2>/dev/null | grep -v '^@' | cut -f1-9 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/hisat2_alignments  /'
 "$T/jre/bin/java$X" -version 2>&1 | head -1
 "$T/jre/bin/java$X" -jar "$T/share/gatk-package-local.jar" --version 2>&1 | grep -i 'version' | head -1
-mkdir -p fqc && "$T/jre/bin/java$X" -Djava.awt.headless=true -Dfastqc.output_dir=fqc -cp "$T/share/FastQC$([ -n "$X" ] && echo ';' || echo ':')$T/share/FastQC/*" uk.ac.babraham.FastQC.FastQCApplication r1.fq >/dev/null 2>&1
+mkdir -p fqc
+if [ -n "$X" ]; then TW=$(cygpath -w "$T"); CP="$TW\\share\\FastQC;$TW\\share\\FastQC\\*"; else CP="$T/share/FastQC:$T/share/FastQC/*"; fi
+"$T/jre/bin/java$X" -Djava.awt.headless=true -Dfastqc.output_dir=fqc -cp "$CP" uk.ac.babraham.FastQC.FastQCApplication r1.fq >/dev/null 2>&1
 test -f fqc/r1_fastqc.html && echo "fastqc ok"
 echo SMOKE_OK
