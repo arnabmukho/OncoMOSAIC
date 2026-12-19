@@ -35,6 +35,8 @@ int munmap(void *a, size_t l) { (void)a;(void)l; return 0; }
 int shm_open(const char *n, int o, int m) { (void)n;(void)o;(void)m; errno = ENOSYS; return -1; }
 int shm_unlink(const char *n) { (void)n; errno = ENOSYS; return -1; }
 pid_t waitpid(pid_t p, int *s, int o) { (void)p;(void)o; if (s) *s = 0; return -1; }
+int http_open(const char *f) { (void)f; errno = ENOSYS; return -1; }
+int ftp_open(const char *f) { (void)f; errno = ENOSYS; return -1; }
 pid_t vfork(void) { errno = ENOSYS; return -1; }
 int kill(pid_t p, int s) { (void)p;(void)s; return -1; }
 #endif
