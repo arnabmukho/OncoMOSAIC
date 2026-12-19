@@ -16,7 +16,7 @@ for t in htslib:$HTSLIB samtools:$SAMTOOLS bcftools:$BCFTOOLS; do
   fetch "https://github.com/samtools/$n/releases/download/$v/$n-$v.tar.bz2" "$n-$v.tar.bz2"
   [ -d "$n-$v" ] || tar xjf "$n-$v.tar.bz2"
 done
-(cd htslib-$HTSLIB && ./configure --disable-libcurl --disable-gcs --disable-s3 --disable-plugins && make -j$J)
+(cd htslib-$HTSLIB && ./configure --disable-libcurl --disable-gcs --disable-s3 --disable-plugins && make -j$J lib-static bgzip tabix)
 (cd samtools-$SAMTOOLS && ./configure --with-htslib=../htslib-$HTSLIB --without-curses && make -j$J && cp samtools$EXE "$OUT/bin/")
 (cd bcftools-$BCFTOOLS && ./configure --with-htslib=../htslib-$HTSLIB --disable-libgsl && make -j$J && cp bcftools$EXE "$OUT/bin/")
 cp htslib-$HTSLIB/bgzip$EXE htslib-$HTSLIB/tabix$EXE "$OUT/bin/"
