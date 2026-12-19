@@ -40,8 +40,8 @@ fetch "https://github.com/OpenGene/fastp/archive/refs/tags/v$FASTP.tar.gz" "fast
 
 # hisat2
 fetch "https://github.com/DaehwanKimLab/hisat2/archive/refs/tags/v$HISAT2.tar.gz" "hisat2-$HISAT2.tar.gz"
-[ -d "hisat2-$HISAT2" ] || { tar xzf "hisat2-$HISAT2.tar.gz"; apply_patch hisat2-$HISAT2 hisat2; }
-(cd hisat2-$HISAT2 && make -j$J hisat2-align-s hisat2-build-s && cp hisat2-align-s$EXE hisat2-build-s$EXE "$OUT/bin/")
+[ -d "hisat2-$HISAT2" ] || { tar xzf "hisat2-$HISAT2.tar.gz" --exclude="hisat2-$HISAT2/evaluation" --exclude="*.py"; apply_patch hisat2-$HISAT2 hisat2; }
+(cd hisat2-$HISAT2 && make -k -j$J hisat2-align-s hisat2-build-s && cp hisat2-align-s$EXE hisat2-build-s$EXE "$OUT/bin/")
 
 # Java tools (platform-independent jars)
 fetch "https://github.com/broadinstitute/gatk/releases/download/$GATK/gatk-$GATK.zip" gatk.zip
