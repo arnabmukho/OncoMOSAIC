@@ -24,7 +24,14 @@ cp htslib-$HTSLIB/bgzip$EXE htslib-$HTSLIB/tabix$EXE "$OUT/bin/"
 # bwa
 fetch "https://github.com/lh3/bwa/archive/refs/tags/v$BWA.tar.gz" "bwa-$BWA.tar.gz"
 [ -d "bwa-$BWA" ] || { tar xzf "bwa-$BWA.tar.gz"; apply_patch bwa-$BWA bwa; }
-(cd bwa-$BWA && make -j$J CFLAGS="-g -O2 -Wall -Wno-unused-function" && cp bwa$EXE "$OUT/bin/")
+if [ $WIN = 1 ]; then
+  cp -r "$HERE/compat" bwa-$BWA/
+  (cd bwa-$BWA && gcc -O2 -c compat/compat.c -o compat/compat.o -Icompat && \
+   make -j$J CFLAGS="-g -O2 -Wno-unused-function -Icompat -include compat/compat.h" \
+        LIBS="compat/compat.o -lm -lz -lpthread -lpsapi" && cp bwa$EXE "$OUT/bin/")
+else
+  (cd bwa-$BWA && make -j$J CFLAGS="-g -O2 -Wall -Wno-unused-function" && cp bwa$EXE "$OUT/bin/")
+fi
 
 # fastp (needs isa-l + libdeflate from system packages)
 fetch "https://github.com/OpenGene/fastp/archive/refs/tags/v$FASTP.tar.gz" "fastp-$FASTP.tar.gz"
