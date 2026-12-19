@@ -53,8 +53,9 @@ mv jre_x/* "$OUT/jre"
 # Bundle runtime DLLs on Windows so the exes run without MSYS2
 if [ $WIN = 1 ]; then
   for f in "$OUT"/bin/*.exe; do
-    ldd "$f" | awk '/ucrt64/ {print $3}'
+    ldd "$f" | awk '$3 ~ /\.dll$/ && tolower($3) !~ /\/c\/windows/ {print $3}'
   done | sort -u | xargs -r -I{} cp {} "$OUT/bin/"
+  cp htslib-$HTSLIB/hts-*.dll "$OUT/bin/" 2>/dev/null || true
 fi
 cp "$HERE/versions.env" "$OUT/VERSIONS"
 echo "built tools in $OUT"; ls -la "$OUT/bin"
