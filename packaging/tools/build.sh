@@ -27,7 +27,7 @@ fetch "https://github.com/lh3/bwa/archive/refs/tags/v$BWA.tar.gz" "bwa-$BWA.tar.
 if [ $WIN = 1 ]; then
   cp -r "$HERE/compat" bwa-$BWA/
   (cd bwa-$BWA && gcc -O2 -c compat/compat.c -o compat/compat.o -Icompat && \
-   make -j$J CFLAGS="-g -O2 -Wno-unused-function -Icompat -include compat/compat.h" \
+   make -k -j$J CFLAGS="-g -O2 -Wno-unused-function -Icompat -include compat/compat.h" \
         LIBS="compat/compat.o -lm -lz -lpthread -lpsapi" && cp bwa$EXE "$OUT/bin/")
 else
   (cd bwa-$BWA && make -j$J CFLAGS="-g -O2 -Wall -Wno-unused-function" && cp bwa$EXE "$OUT/bin/")

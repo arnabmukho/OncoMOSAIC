@@ -9,6 +9,8 @@ extern "C" {
 double drand48(void);
 long lrand48(void);
 void srand48(long seed);
+#include <io.h>
+#define fsync(fd) _commit(fd)
 #ifndef SIGKILL
 #define SIGKILL 9
 #endif
