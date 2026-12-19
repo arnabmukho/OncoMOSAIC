@@ -4,7 +4,7 @@ set -euo pipefail
 T="$(cd "$1" && pwd)"; B="$T/bin"; X=$([ -f "$B/bwa.exe" ] && echo .exe || echo)
 export PATH="$B:$PATH"
 D=$(mktemp -d); cd "$D"
-python3 - <<'PY' || python - <<'PY2'
+python3 - <<'PY'
 import random
 random.seed(1)
 g="".join(random.choice("ACGT") for _ in range(20000))
@@ -16,8 +16,6 @@ with open("r1.fq","w") as a, open("r2.fq","w") as b:
         if i%10==0: f=f[:50]+("A" if f[50]!="A" else "C")+f[51:]
         a.write(f"@r{i}/1\n{f}\n+\n{'I'*100}\n"); b.write(f"@r{i}/2\n{r}\n+\n{'I'*100}\n")
 PY
-import sys; sys.exit(1)
-PY2
 fastp$X -i r1.fq -I r2.fq -o t1.fq -O t2.fq -w 2 -j fp.json -h fp.html 2>/dev/null
 bwa$X index ref.fa 2>/dev/null
 bwa$X mem -t 2 -K 100000000 -R '@RG\tID:s\tSM:s' ref.fa t1.fq t2.fq 2>/dev/null > a.sam

@@ -26,7 +26,7 @@ jobs:
             make patch unzip autoconf automake
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-bzip2
             mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-isa-l
-            mingw-w64-ucrt-x86_64-ncurses
+            mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-python
       - run: bash packaging/tools/build.sh dist/tools
       - run: bash packaging/tools/smoke.sh dist/tools
       - uses: actions/upload-artifact@v4
