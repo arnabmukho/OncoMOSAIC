@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build pinned native tools from source. Runs on Linux and on Windows (MSYS2 UCRT64) identically.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/versions.env"
+OUT="${1:?output dir}"; mkdir -p "$OUT/bin" "$OUT/share"; OUT="$(cd "$OUT" && pwd)"
+WORK="${WORK:-$PWD/_build}"; mkdir -p "$WORK"; cd "$WORK"
+J=$(nproc)
+case "$(uname -s)" in MINGW*|MSYS*) WIN=1; EXE=.exe ;; *) WIN=0; EXE= ;; esac
+apply_patch() { local p="$HERE/patches/$2-mingw.patch"; if [ $WIN = 1 ] && [ -f "$p" ]; then (cd "$1" && patch -p1 < "$p"); fi; }
+fetch() { [ -f "$2" ] || curl -fsSL --retry 3 -o "$2" "$1"; }
+
+# htslib / samtools / bcftools (static htslib inside each tool)
+for t in htslib:$HTSLIB samtools:$SAMTOOLS bcftools:$BCFTOOLS; do
+  n=${t%%:*}; v=${t##*:}
+  fetch "https://github.com/samtools/$n/releases/download/$v/$n-$v.tar.bz2" "$n-$v.tar.bz2"
+  [ -d "$n-$v" ] || tar xjf "$n-$v.tar.bz2"
+done
+(cd htslib-$HTSLIB && ./configure --disable-libcurl --disable-gcs --disable-s3 --disable-plugins && make -j$J)
+(cd samtools-$SAMTOOLS && ./configure --with-htslib=../htslib-$HTSLIB --without-curses && make -j$J && cp samtools$EXE "$OUT/bin/")
+(cd bcftools-$BCFTOOLS && ./configure --with-htslib=../htslib-$HTSLIB --disable-libgsl && make -j$J && cp bcftools$EXE "$OUT/bin/")
+cp htslib-$HTSLIB/bgzip$EXE htslib-$HTSLIB/tabix$EXE "$OUT/bin/"
+
+# bwa
+fetch "https://github.com/lh3/bwa/archive/refs/tags/v$BWA.tar.gz" "bwa-$BWA.tar.gz"
+[ -d "bwa-$BWA" ] || { tar xzf "bwa-$BWA.tar.gz"; apply_patch bwa-$BWA bwa; }
+(cd bwa-$BWA && make -j$J CFLAGS="-g -O2 -Wall -Wno-unused-function" && cp bwa$EXE "$OUT/bin/")
+
+# fastp (needs isa-l + libdeflate from system packages)
+fetch "https://github.com/OpenGene/fastp/archive/refs/tags/v$FASTP.tar.gz" "fastp-$FASTP.tar.gz"
+[ -d "fastp-$FASTP" ] || tar xzf "fastp-$FASTP.tar.gz"
+(cd fastp-$FASTP && make -j$J && cp fastp$EXE "$OUT/bin/")
+
+# hisat2
+fetch "https://github.com/DaehwanKimLab/hisat2/archive/refs/tags/v$HISAT2.tar.gz" "hisat2-$HISAT2.tar.gz"
+[ -d "hisat2-$HISAT2" ] || { tar xzf "hisat2-$HISAT2.tar.gz"; apply_patch hisat2-$HISAT2 hisat2; }
+(cd hisat2-$HISAT2 && make -j$J hisat2-align-s hisat2-build-s && cp hisat2-align-s$EXE hisat2-build-s$EXE "$OUT/bin/")
+
+# Java tools (platform-independent jars)
+fetch "https://github.com/broadinstitute/gatk/releases/download/$GATK/gatk-$GATK.zip" gatk.zip
+unzip -oq gatk.zip && cp gatk-$GATK/gatk-package-$GATK-local.jar "$OUT/share/gatk-package-local.jar"
+fetch "https://github.com/dkoboldt/varscan/raw/master/VarScan.v$VARSCAN.jar" "$OUT/share/VarScan.jar"
+fetch "https://www.bioinformatics.babraham.ac.uk/projects/fastqc/fastqc_v$FASTQC.zip" fastqc.zip
+unzip -oq fastqc.zip && rm -rf "$OUT/share/FastQC" && cp -r FastQC "$OUT/share/FastQC"
+
+# Pinned Java runtime (Temurin)
+os=$([ $WIN = 1 ] && echo windows || echo linux); ext=$([ $WIN = 1 ] && echo zip || echo tar.gz)
+fetch "https://api.adoptium.net/v3/binary/version/jdk-${JRE}/${os}/x64/jre/hotspot/normal/eclipse" "jre.$ext"
+rm -rf "$OUT/jre" jre_x && mkdir jre_x
+if [ $WIN = 1 ]; then unzip -q jre.zip -d jre_x; else tar xzf jre.tar.gz -C jre_x; fi
+mv jre_x/* "$OUT/jre"
+
+# Bundle runtime DLLs on Windows so the exes run without MSYS2
+if [ $WIN = 1 ]; then
+  for f in "$OUT"/bin/*.exe; do
+    ldd "$f" | awk '/ucrt64/ {print $3}'
+  done | sort -u | xargs -r -I{} cp {} "$OUT/bin/"
+fi
+cp "$HERE/versions.env" "$OUT/VERSIONS"
+echo "built tools in $OUT"; ls -la "$OUT/bin"

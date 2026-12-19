@@ -1,0 +1,33 @@
+name: build-tools
+on:
+  workflow_dispatch:
+  push:
+    paths: ["packaging/tools/**", ".github/workflows/build-tools.yml"]
+jobs:
+  linux:
+    runs-on: ubuntu-22.04          # older glibc => AppImage runs on most distros
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev unzip
+      - run: bash packaging/tools/build.sh dist/tools
+      - run: bash packaging/tools/smoke.sh dist/tools
+      - uses: actions/upload-artifact@v4
+        with: {name: tools-linux-x64, path: dist/tools}
+  windows:
+    runs-on: windows-2022
+    defaults: {run: {shell: msys2 {0}}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make patch unzip autoconf automake
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-bzip2
+            mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-isa-l
+            mingw-w64-ucrt-x86_64-ncurses
+      - run: bash packaging/tools/build.sh dist/tools
+      - run: bash packaging/tools/smoke.sh dist/tools
+      - uses: actions/upload-artifact@v4
+        with: {name: tools-windows-x64, path: dist/tools}
