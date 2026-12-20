@@ -1,0 +1,72 @@
+name: example-data
+# Small real example set shipped inside the installers ("Try example").
+on: {workflow_dispatch: {}}
+permissions: {contents: write, actions: read}
+env: {GH_TOKEN: "${{ github.token }}"}
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: tools
+        run: |
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-linux-x64 -D tools && chmod -R +x tools/bin tools/jre/bin
+      - name: GENCODE GTF from the core pack
+        run: |
+          pip install .
+          ONCOMOSAIC_TOOLS="$PWD/tools" oncomosaic reference --dir "$RUNNER_TEMP/ref" --packs core
+      - name: DNA + RNA (SEQC2 HCC1395 / HCC1395BL, gene-dense chr22 window, subsampled)
+        run: |
+          PATH="$PWD/tools/bin:$PATH" CURL_CA_BUNDLE="$PWD/tools/share/cacert.pem" \
+          REGION=chr22:29000000-33000000 FRACTION=0.5 RNA_LINES=400000 \
+            bash tests/integration/prepare_testdata.sh ex "$RUNNER_TEMP/ref/core/gencode.v50.primary_assembly.annotation.gtf.gz"
+          cd ex && rm -f truth_snv.vcf.gz hc_chr22.bed cds_chr22.bed && mv targets_chr22.bed targets.bed
+      - name: methylation (two 450K arrays from Bioconductor minfiData 0.52.0, gzipped IDATs)
+        run: |
+          curl -fsSL --retry 10 --retry-all-errors -o mfd.tgz https://bioconductor.org/packages/3.20/data/experiment/src/contrib/minfiData_0.52.0.tar.gz
+          tar xzf mfd.tgz minfiData/inst/extdata
+          E=minfiData/inst/extdata; mkdir -p ex/idat
+          python3 - "$E" <<'PY'
+          import csv, sys, shutil, gzip, os
+          e = sys.argv[1]
+          rows = list(csv.DictReader(open(os.path.join(e, "SampleSheet.csv"))))
+          pick = [next(r for r in rows if r["status"] == "cancer"), next(r for r in rows if r["status"] == "normal")]
+          with open("ex/methylation.tsv", "w") as out:
+              for r in pick:
+                  b = f'{r["Slide"]}_{r["Array"]}'
+                  for ch in ("Grn", "Red"):
+                      src = os.path.join(e, r["Slide"], f"{b}_{ch}.idat")
+                      with open(src, "rb") as i, gzip.open(f"ex/idat/{b}_{ch}.idat.gz", "wb", 9) as o: shutil.copyfileobj(i, o)
+                  out.write(f'{r["Sample_Name"]}\t{"tumor" if r["status"] == "cancer" else "normal"}\tidat/{b}\n')
+          PY
+          cat ex/methylation.tsv
+      - name: samplesheet + README
+        run: |
+          cd ex
+          {
+            echo "sample,patient,type,assay,fastq_1,fastq_2,idat_prefix"
+            echo "HCC1395_WES,HCC1395,tumor,WES,WES_T_R1.fastq.gz,WES_T_R2.fastq.gz,"
+            echo "HCC1395BL_WES,HCC1395,normal,WES,WES_N_R1.fastq.gz,WES_N_R2.fastq.gz,"
+            echo "HCC1395_RNA,HCC1395,tumor,RNA,RNA_T_R1.fastq.gz,RNA_T_R2.fastq.gz,"
+            echo "HCC1395BL_RNA,HCC1395,normal,RNA,RNA_N_R1.fastq.gz,,"
+            awk -F'\t' -v OFS=, '{print $1,"MINFI",$2,"METH450K","","",$3}' methylation.tsv
+          } > samplesheet.csv
+          rm methylation.tsv
+          cat > README.txt <<'TXT'
+          OncoMOSAIC example data (real data, reduced for a quick demonstration)
+          - WES : SEQC2 HCC1395 breast cancer cell line (tumor) and HCC1395BL (matched normal),
+                  reads from chr22:29-33 Mb, 50% subsample; targets.bed = GENCODE v50 coding exons there.
+          - RNA : HCC1395 (paired-end) and HCC1395BL (single-end), first 100,000 reads (ENA SRR11851092, SRR9134432).
+          - 450K: two arrays (one cancer, one normal) from the Bioconductor minfiData package (0.52.0).
+          Run: oncomosaic run samplesheet.csv --bed targets.bed -o results
+          TXT
+          sed -i 's/^          //' README.txt
+          cat samplesheet.csv; du -sh .; ls -la
+      - name: publish
+        run: |
+          tar -czf oncomosaic-example-data.tar.gz -C ex .
+          ls -la oncomosaic-example-data.tar.gz
+          gh release upload reference-GRCh38-gencode50 oncomosaic-example-data.tar.gz --clobber --repo "$GITHUB_REPOSITORY"

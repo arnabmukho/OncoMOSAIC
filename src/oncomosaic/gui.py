@@ -258,6 +258,9 @@ class Main(QMainWindow):
         v.addLayout(stats)
 
         bar = QHBoxLayout()
+        tryb = QPushButton("Try example"); tryb.setObjectName("primary"); tryb.clicked.connect(self.try_example)
+        tryb.setToolTip("Load a small real dataset: HCC1395 tumor/normal exome (chr22 slice), RNA-seq and two 450K arrays")
+        bar.addWidget(tryb)
         for text, fn in (("Open samplesheet…", self.open_sheet), ("Add files…", self.add_files),
                          ("Add row", lambda: self.add_row()), ("Remove selected", self.remove_row)):
             b = QPushButton(text); b.setObjectName("ghost"); b.clicked.connect(fn); bar.addWidget(b)
@@ -345,6 +348,26 @@ class Main(QMainWindow):
         for pre in idat:
             n = Path(pre).name
             self.add_row([n, n.split("_")[0], "tumor", "METHEPIC", "", "", pre])
+
+    def try_example(self):
+        from . import example
+        try:
+            sheet = example.prepare()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Example data", f"Could not prepare the example data:\n{e}")
+            return
+        self.load_sheet(str(sheet))
+        d = sheet.parent
+        if (d / "targets.bed").exists():
+            self.bed.setText(str(d / "targets.bed"))
+        self.outdir.setText(str(d / "results"))
+        QMessageBox.information(self, "Example data loaded",
+            f"Real data, reduced for a quick demonstration (copied to {d}):\n\n"
+            "• WES: SEQC2 HCC1395 tumor / HCC1395BL normal, chr22 slice, with its target BED\n"
+            "• RNA-seq: HCC1395 and HCC1395BL, 100,000 reads each\n"
+            "• Methylation: two Illumina 450K arrays (cancer and normal)\n\n"
+            "Press Run → Start analysis. The first run downloads the reference genome and the analysis "
+            "engines it needs (once). For the fastest demo, keep only the two methylation rows.")
 
     def open_sheet(self):
         p, _ = QFileDialog.getOpenFileName(self, "Open samplesheet", "", "Samplesheet (*.csv *.tsv *.txt)")

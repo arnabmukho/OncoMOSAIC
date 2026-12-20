@@ -6,8 +6,10 @@
 set -euo pipefail
 OUT=${1:?out}; GTF=${2:?gencode gtf.gz}; mkdir -p "$OUT"; cd "$OUT"
 S=https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/seqc/Somatic_Mutation_WG
+# REGION / FRACTION / RNA_LINES shrink the set for the bundled example (defaults: full chr22 test)
+REGION=${REGION:-chr22}; FRACTION=${FRACTION:-}; RNA_LINES=${RNA_LINES:-4000000}
 for x in T N; do
-  samtools view -b -o wes_$x.bam "$S/data/WES/WES_EA_${x}_1.bwa.dedup.bam" chr22
+  samtools view -b ${FRACTION:+-s 42${FRACTION#0}} -o wes_$x.bam "$S/data/WES/WES_EA_${x}_1.bwa.dedup.bam" "$REGION"
   samtools collate -u -O wes_$x.bam tmp_$x | samtools fastq -F 0x900 -1 WES_${x}_R1.fastq.gz -2 WES_${x}_R2.fastq.gz -0 /dev/null -s /dev/null -n -
   rm wes_$x.bam
 done
@@ -28,9 +30,11 @@ for c, s, e in a:
         k += 1
 open("targets_chr22.bed", "w").writelines(out)
 PY
+case "$REGION" in *:*) lo=${REGION#*:}; lo=${lo%-*}; hi=${REGION#*-}
+  awk -v lo="$lo" -v hi="$hi" '$2>=lo && $3<=hi' targets_chr22.bed > t.bed && mv t.bed targets_chr22.bed;; esac
 ENA=https://ftp.sra.ebi.ac.uk/vol1/fastq
-for r in 1 2; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR118/092/SRR11851092/SRR11851092_$r.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_T_R$r.fastq.gz || true; done
-curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_N_R1.fastq.gz || true
+for r in 1 2; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR118/092/SRR11851092/SRR11851092_$r.fastq.gz" | gzip -dc | head -n "$RNA_LINES" | gzip -1 > RNA_T_R$r.fastq.gz || true; done
+curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" | gzip -dc | head -n "$RNA_LINES" | gzip -1 > RNA_N_R1.fastq.gz || true
 cat > samplesheet.csv <<CSV
 sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
 HCC1395_WES,HCC1395,tumor,WES,WES_T_R1.fastq.gz,WES_T_R2.fastq.gz,

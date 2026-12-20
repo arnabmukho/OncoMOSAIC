@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     val = sub.add_parser("validate", help="check a samplesheet")
     val.add_argument("samplesheet")
 
+    ex = sub.add_parser("example", help="copy the bundled example data (tumor/normal WES, RNA-seq, 450K) to a folder")
+    ex.add_argument("--dir", help="destination (default: ~/OncoMOSAIC_example)")
+
     st = sub.add_parser("setup", help="download the analysis engines now (otherwise done on first use)")
     st.add_argument("--engines", default="java,rmeth", help="java (GATK/VarScan/FastQC), rmeth (R + minfi)")
 
@@ -54,6 +57,14 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "validate":
         sheet = samplesheet.load(a.samplesheet)
         print(f"OK: {len(sheet.samples)} samples, {len(sheet.tumor_normal_pairs())} tumor(s) for somatic")
+        return 0
+
+    if a.cmd == "example":
+        from . import example
+        sheet = example.prepare(Path(a.dir) if a.dir else None)
+        d = sheet.parent
+        print(f"Example data ready in {d}\n  samplesheet: {sheet}\n  targets:     {d / 'targets.bed'}\n"
+              f"Run it with:\n  oncomosaic run \"{sheet}\" --bed \"{d / 'targets.bed'}\" -o \"{d / 'results'}\"")
         return 0
 
     if a.cmd == "setup":
