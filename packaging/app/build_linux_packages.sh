@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# dist/OncoMOSAIC  ->  release/OncoMOSAIC-<ver>-x86_64.AppImage  +  release/oncomosaic_<ver>_amd64.deb
+set -euo pipefail
+VER=${1:?version}; ROOT=$(pwd); APP=$ROOT/dist/OncoMOSAIC; mkdir -p release
+# ---- AppImage ----
+AD=$ROOT/build/AppDir; rm -rf "$AD"; mkdir -p "$AD/usr/lib" "$AD/usr/share/icons/hicolor/256x256/apps"
+cp -a "$APP" "$AD/usr/lib/oncomosaic"
+cp packaging/app/oncomosaic.desktop "$AD/"
+cp packaging/app/icon.png "$AD/oncomosaic.png"; cp packaging/app/icon.png "$AD/usr/share/icons/hicolor/256x256/apps/oncomosaic.png"
+cat > "$AD/AppRun" <<'RUN'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+# "OncoMOSAIC.AppImage cli run sheet.csv ..." runs the command-line engine; no args opens the GUI
+if [ "$1" = "cli" ]; then shift; exec "$HERE/usr/lib/oncomosaic/oncomosaic-cli" "$@"; fi
+exec "$HERE/usr/lib/oncomosaic/OncoMOSAIC" "$@"
+RUN
+chmod +x "$AD/AppRun"
+curl -fsSL -o build/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+chmod +x build/appimagetool
+ARCH=x86_64 build/appimagetool --appimage-extract-and-run --comp zstd "$AD" "release/OncoMOSAIC-$VER-x86_64.AppImage"
+# ---- deb ----
+DB=$ROOT/build/deb; rm -rf "$DB"; mkdir -p "$DB/DEBIAN" "$DB/opt" "$DB/usr/bin" "$DB/usr/share/applications" "$DB/usr/share/icons/hicolor/256x256/apps"
+cp -a "$APP" "$DB/opt/oncomosaic"
+ln -s /opt/oncomosaic/oncomosaic-cli "$DB/usr/bin/oncomosaic"
+ln -s /opt/oncomosaic/OncoMOSAIC "$DB/usr/bin/OncoMOSAIC"
+cp packaging/app/oncomosaic.desktop "$DB/usr/share/applications/"
+cp packaging/app/icon.png "$DB/usr/share/icons/hicolor/256x256/apps/oncomosaic.png"
+cat > "$DB/DEBIAN/control" <<CTL
+Package: oncomosaic
+Version: $VER
+Section: science
+Priority: optional
+Architecture: amd64
+Maintainer: arnabmukho <91456145+arnabmukho@users.noreply.github.com>
+Depends: libc6 (>= 2.35), libgl1, libegl1, libxkbcommon0, libfontconfig1, libdbus-1-3
+Installed-Size: $(du -sk "$DB" | cut -f1)
+Homepage: https://github.com/arnabmukho/OncoMOSAIC
+Description: Unified multi-omics cancer analysis
+ WES, WGS, targeted panels, total RNA-seq and Illumina 450K/EPIC methylation
+ from raw data to germline/somatic variants, raw counts/TPM and beta values.
+CTL
+dpkg-deb --root-owner-group -Zxz --build "$DB" "release/oncomosaic_${VER}_amd64.deb"
+ls -la release

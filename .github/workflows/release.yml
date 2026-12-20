@@ -1,0 +1,72 @@
+name: release
+on:
+  push: {tags: ["v*"]}
+  workflow_dispatch:
+permissions: {contents: write}
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libpcre2-dev libicu-dev libreadline-dev libfuse2 libegl1 libxkbcommon0
+      - run: pip install . pyinstaller==6.11.1 PySide6==6.8.1 pillow pytest
+      - run: pytest -q tests
+      - run: python packaging/app/make_icon.py && pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
+      - run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools
+      - run: bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+      - name: smoke test packaged app
+        run: |
+          dist/OncoMOSAIC/oncomosaic-cli --version
+          CHECKSUMS=/dev/null bash packaging/tools/smoke.sh dist/OncoMOSAIC/tools
+          cd examples && ../dist/OncoMOSAIC/oncomosaic-cli run samplesheet.csv --dry-run -o /tmp/dry --threads 2 --memory 4 | tail -3
+      - run: bash packaging/app/build_linux_packages.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with: {name: linux-packages, path: release/*}
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gh release upload "$GITHUB_REF_NAME" release/* --clobber
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make patch unzip autoconf automake
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-bzip2
+            mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-isa-l
+            mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-tools-git
+            mingw-w64-ucrt-x86_64-curl
+      - shell: pwsh
+        run: |
+          pip install . pyinstaller==6.11.1 PySide6==6.8.1 pillow pytest
+          pytest -q tests
+          python packaging/app/make_icon.py
+          pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
+      - shell: msys2 {0}
+        run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+      - shell: msys2 {0}
+        run: |
+          dist/OncoMOSAIC/oncomosaic-cli.exe --version
+          CHECKSUMS=/dev/null bash packaging/tools/smoke.sh dist/OncoMOSAIC/tools
+      - shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME" -replace '^v',''
+          if (-not $v -or $v -eq 'main') { $v = '0.0.0-dev' }
+          $env:APP_VERSION = $v
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\app\installer.iss
+          Get-ChildItem release
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-installer, path: release/*}
+      - if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" release/* --clobber
