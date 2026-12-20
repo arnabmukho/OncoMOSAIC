@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
+                               QPushButton, QScrollArea, QSpinBox, QDoubleSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import __version__, samplesheet
@@ -67,7 +67,7 @@ QPushButton:disabled {{ color: #b5ad9c; }}
 #primary:disabled {{ background: #e9b9a8; }}
 #ghost {{ background: transparent; border: 1px solid #d5ccb6; }}
 QLineEdit, QSpinBox, QComboBox {{ background: white; border: 1px solid #d9d0bc; border-radius: 7px;
-    padding: 6px 8px; selection-background-color: {ACCENT}; }}
+    padding: 6px 8px; min-height: 22px; selection-background-color: {ACCENT}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
@@ -116,8 +116,10 @@ def card(title=None, accent=None, hint=None):
 def row(lbl, widget, tip=None):
     w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
     l = QLabel(lbl); l.setMinimumWidth(150)
-    if isinstance(widget, QSpinBox):
+    if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
         widget.setButtonSymbols(QSpinBox.NoButtons)
+    if isinstance(widget, (QSpinBox, QDoubleSpinBox, QLineEdit, QComboBox)):
+        widget.setMinimumHeight(36)              # numbers must never be clipped, whatever the DPI
     if tip:
         l.setToolTip(tip); widget.setToolTip(tip)
     h.addWidget(l); h.addWidget(widget, 1)
