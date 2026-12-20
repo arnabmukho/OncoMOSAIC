@@ -32,15 +32,18 @@ jobs:
           python3 - "$E" <<'PY'
           import csv, sys, shutil, gzip, os
           e = sys.argv[1]
-          rows = list(csv.DictReader(open(os.path.join(e, "SampleSheet.csv"))))
+          lines = open(os.path.join(e, "SampleSheet.csv"), encoding="utf-8-sig").read().splitlines()
+          start = next(i for i, l in enumerate(lines) if l.lower().startswith("sample_name"))
+          rows = [{k.strip().lower(): (v or "").strip() for k, v in r.items()} for r in csv.DictReader(lines[start:])]
+          print(rows[0].keys())
           pick = [next(r for r in rows if r["status"] == "cancer"), next(r for r in rows if r["status"] == "normal")]
           with open("ex/methylation.tsv", "w") as out:
               for r in pick:
-                  b = f'{r["Slide"]}_{r["Array"]}'
+                  b = f'{r["slide"]}_{r["array"]}'
                   for ch in ("Grn", "Red"):
-                      src = os.path.join(e, r["Slide"], f"{b}_{ch}.idat")
+                      src = os.path.join(e, r["slide"], f"{b}_{ch}.idat")
                       with open(src, "rb") as i, gzip.open(f"ex/idat/{b}_{ch}.idat.gz", "wb", 9) as o: shutil.copyfileobj(i, o)
-                  out.write(f'{r["Sample_Name"]}\t{"tumor" if r["status"] == "cancer" else "normal"}\tidat/{b}\n')
+                  out.write(f'{r["sample_name"]}\t{"tumor" if r["status"] == "cancer" else "normal"}\tidat/{b}\n')
           PY
           cat ex/methylation.tsv
       - name: samplesheet + README
