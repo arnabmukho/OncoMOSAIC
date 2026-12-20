@@ -3,6 +3,7 @@ on: {workflow_dispatch: {inputs: {packs: {default: "core,bwa,hisat2,knownsites"}
 permissions: {contents: write}
 jobs:
   pack:
+    if: ${{ always() }}
     strategy:
       fail-fast: false
       matrix: {pack: [core, bwa, hisat2, knownsites]}
@@ -10,10 +11,8 @@ jobs:
     timeout-minutes: 360
     env: {GH_TOKEN: "${{ github.token }}", TAG: reference-GRCh38-gencode50}
     steps:
-      - name: skip if not requested
-        if: ${{ !contains(inputs.packs, matrix.pack) }}
-        run: echo skip && exit 0
       - uses: actions/checkout@v4
+        if: ${{ contains(inputs.packs, matrix.pack) }}
       - name: free disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost && df -h /
       - run: sudo mkdir -p /mnt/ref && sudo chown $USER /mnt/ref
