@@ -10,12 +10,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libbz2-dev liblzma-dev libpcre2-dev libicu-dev libreadline-dev
       - run: bash packaging/r/build_r.sh dist/tools
-      - run: CHECKSUMS="$PWD/r-checksums-linux.txt" bash packaging/r/smoke_r.sh dist/tools
+      - run: CHECKSUMS="$PWD/r-checksums-linux.txt" BETA_COPY="$PWD/beta-linux.tsv" bash packaging/r/smoke_r.sh dist/tools
       - run: tar -C dist -czf r-runtime-linux-x64.tar.gz tools
       - uses: actions/upload-artifact@v4
         with: {name: r-runtime-linux-x64, path: r-runtime-linux-x64.tar.gz}
       - uses: actions/upload-artifact@v4
-        with: {name: r-checksums-linux, path: r-checksums-linux.txt}
+        with: {name: r-checksums-linux, path: "r-checksums-linux.txt\nbeta-linux.tsv"}
   windows:
     runs-on: windows-2022
     defaults:
@@ -26,16 +26,28 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with: {msystem: UCRT64, install: "unzip"}
       - run: bash packaging/r/build_r.sh dist/tools
-      - run: CHECKSUMS="$PWD/r-checksums-windows.txt" bash packaging/r/smoke_r.sh dist/tools
+      - run: CHECKSUMS="$PWD/r-checksums-windows.txt" BETA_COPY="$PWD/beta-windows.tsv" bash packaging/r/smoke_r.sh dist/tools
       - run: cd dist && /c/Windows/System32/tar.exe -czf ../r-runtime-windows-x64.tar.gz tools
       - uses: actions/upload-artifact@v4
         with: {name: r-runtime-windows-x64, path: r-runtime-windows-x64.tar.gz}
       - uses: actions/upload-artifact@v4
-        with: {name: r-checksums-windows, path: r-checksums-windows.txt}
+        with: {name: r-checksums-windows, path: "r-checksums-windows.txt\nbeta-windows.tsv"}
   parity:
     needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with: {pattern: r-checksums-*, merge-multiple: true}
-      - run: diff r-checksums-linux.txt r-checksums-windows.txt && cat r-checksums-linux.txt
+      - name: compare beta values (report the largest difference, then require identical files)
+        run: |
+          python3 - <<'PY'
+          import csv
+          a = list(csv.reader(open("beta-linux.tsv"), delimiter="\t")); b = list(csv.reader(open("beta-windows.tsv"), delimiter="\t"))
+          print("rows", len(a), len(b))
+          worst, n = 0.0, 0
+          for x, y in zip(a[1:], b[1:]):
+              for u, v in zip(x[3:], y[3:]):
+                  d = abs(float(u) - float(v)); n += d > 0; worst = max(worst, d)
+          print(f"max |beta_linux - beta_windows| = {worst:.2e}; differing values: {n}")
+          PY
+          diff r-checksums-linux.txt r-checksums-windows.txt && cat r-checksums-linux.txt

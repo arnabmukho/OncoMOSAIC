@@ -19,7 +19,7 @@ else
   . /etc/os-release
   if [ "${ID_LIKE:-$ID}" != "${ID_LIKE#*rhel}" ] || [ "$ID" = almalinux ] || [ "$ID" = rocky ]; then
     curl -fsSL --retry 5 -o "$W/r.rpm" https://cdn.rstudio.com/r/centos-8/pkgs/R-${R_VER}-1-1.x86_64.rpm
-    dnf install -y "$W/r.rpm"; PLAT=rhel8
+    dnf install -y "$W/r.rpm"; PLAT=centos8
   else
     curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
     sudo apt-get install -y "$W/r.deb"; PLAT=jammy

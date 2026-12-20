@@ -18,7 +18,7 @@ code <- switch(arr, IlluminaHumanMethylation450k = "HM450", IlluminaHumanMethyla
 p <- detectionP(rg)
 failed <- colMeans(p > detp)
 qc <- data.table(sample = names(failed), failed_probe_fraction = round(failed, 6), pass = failed <= maxfail)
-fwrite(qc, file.path(outdir, "sample_qc.tsv"), sep = "\t")
+fwrite(qc, file.path(outdir, "sample_qc.tsv"), sep = "\t", eol = "\n")
 if (!any(qc$pass)) stop("all samples failed detection-P QC")
 rg <- rg[, qc$pass]; p <- p[, qc$pass, drop = FALSE]
 
@@ -52,10 +52,10 @@ ord <- order(match(ann$CpG_chrm, paste0("chr", c(1:22, "X", "Y", "M"))), ann$CpG
 ann <- ann[ord]; keep <- ann$Probe_ID
 
 out <- function(m, f) fwrite(data.table(probe = keep, chr = ann$CpG_chrm, pos_hg38 = ann$CpG_beg + 1L,
-                                        round(m[keep, , drop = FALSE], 6)), file.path(outdir, f), sep = "\t")
+                                        round(m[keep, , drop = FALSE], 6)), file.path(outdir, f), sep = "\t", eol = "\n")
 out(beta, "beta_values.tsv")
 out(mval, "m_values.tsv")
 writeLines(c(paste("array:", arr), "genome: GRCh38", paste("normalisation:", norm),
              paste("probes_kept:", length(keep)), paste("samples:", ncol(beta)),
              paste("R:", R.version.string), paste("minfi:", packageVersion("minfi"))),
-           file.path(outdir, "summary.txt"))
+           con <- file(file.path(outdir, "summary.txt"), "wb"), sep = "\n"); close(con)

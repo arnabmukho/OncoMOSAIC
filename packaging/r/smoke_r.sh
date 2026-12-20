@@ -20,3 +20,4 @@ head -3 "$W/out/beta_values.tsv" | cut -c1-120
 md5sum "$W/out/beta_values.tsv" | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/beta_values  /'
 md5sum "$W/out/m_values.tsv" | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/m_values  /'
 echo R_SMOKE_OK
+[ -n "${BETA_COPY:-}" ] && cp "$W/out/beta_values.tsv" "$BETA_COPY"
