@@ -11,8 +11,8 @@ for x in T N; do
   samtools collate -u -O wes_$x.bam tmp_$x | samtools fastq -F 0x900 -1 WES_${x}_R1.fastq.gz -2 WES_${x}_R2.fastq.gz -0 /dev/null -s /dev/null -n -
   rm wes_$x.bam
 done
-curl -fsSL "$S/release/latest/High-Confidence_Regions_v1.2.bed" | awk '$1=="chr22"' > hc_chr22.bed
-curl -fsSL "$S/release/latest/high-confidence_sSNV_in_HC_regions_v1.2.1.vcf.gz" -o truth_snv.vcf.gz
+curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$S/release/latest/High-Confidence_Regions_v1.2.bed" | awk '$1=="chr22"' > hc_chr22.bed
+curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$S/release/latest/high-confidence_sSNV_in_HC_regions_v1.2.1.vcf.gz" -o truth_snv.vcf.gz
 gzip -dc "$GTF" | awk -F'\t' '$1=="chr22" && $3=="CDS" && $9 ~ /gene_type "protein_coding"/ {s=$4-51; if(s<0)s=0; print $1"\t"s"\t"$5+50}' \
   | sort -k2,2n | awk 'BEGIN{OFS="\t"} {if(NR>1 && $2<=e){if($3>e)e=$3} else {if(NR>1)print c,s,e; c=$1;s=$2;e=$3}} END{print c,s,e}' > cds_chr22.bed
 python3 - <<'PY'
@@ -29,8 +29,8 @@ for c, s, e in a:
 open("targets_chr22.bed", "w").writelines(out)
 PY
 ENA=https://ftp.sra.ebi.ac.uk/vol1/fastq
-for r in 1 2; do curl -fsSL "$ENA/SRR118/092/SRR11851092/SRR11851092_$r.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_T_R$r.fastq.gz || true; done
-curl -fsSL "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_N_R1.fastq.gz || true
+for r in 1 2; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR118/092/SRR11851092/SRR11851092_$r.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_T_R$r.fastq.gz || true; done
+curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" | gzip -dc | head -n 4000000 | gzip -1 > RNA_N_R1.fastq.gz || true
 cat > samplesheet.csv <<CSV
 sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
 HCC1395_WES,HCC1395,tumor,WES,WES_T_R1.fastq.gz,WES_T_R2.fastq.gz,
