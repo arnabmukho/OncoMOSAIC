@@ -201,14 +201,16 @@ class Main(QMainWindow):
     def _sidebar(self):
         sb = AuroraSidebar(); sb.setFixedWidth(240)
         v = QVBoxLayout(sb); v.setContentsMargins(0, 26, 0, 18); v.setSpacing(2)
-        top = QHBoxLayout(); top.setContentsMargins(20, 0, 20, 0)
         icon = resources.files("oncomosaic.data").joinpath("icon.png")
         if icon.is_file():
-            pic = QLabel(); pic.setPixmap(QPixmap(str(icon)).scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            top.addWidget(pic)
-        top.addWidget(label("OncoMOSAIC", "brand")); top.addStretch()
-        v.addLayout(top)
-        tl = label("genome · transcriptome · epigenome", "tagline"); tl.setContentsMargins(22, 4, 0, 26)
+            pic = QLabel(); pic.setAlignment(Qt.AlignHCenter)
+            pm = QPixmap(str(icon)); pm.setDevicePixelRatio(1.0)
+            pic.setPixmap(pm.scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            v.addWidget(pic)
+        else:
+            v.addWidget(label("OncoMOSAIC", "brand"))
+        tl = label("genome · transcriptome · epigenome", "tagline"); tl.setAlignment(Qt.AlignHCenter)
+        tl.setContentsMargins(0, 6, 0, 22)
         v.addWidget(tl)
         self.nav = []
         for i, (glyph, text) in enumerate([("◧", "Samples"), ("⚙", "Analysis"), ("▶", "Run"), ("⛁", "Reference data")]):
