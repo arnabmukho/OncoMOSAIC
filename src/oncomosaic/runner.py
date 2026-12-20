@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 log = logging.getLogger("oncomosaic")
-Cmd = Sequence[str] | Callable[[], None]
+
+
+class Pipe(list):
+    """Commands connected stdout->stdin, so no intermediate file ever touches the disk."""
+
+
+Cmd = Sequence[str] | Callable[[], None] | Pipe
 
 
 @dataclass
@@ -71,14 +77,15 @@ class Runner:
                         if not self.dry:
                             c()
                         continue
-                    lf.write("$ " + " ".join(map(str, c)) + "\n")
+                    stages = list(c) if isinstance(c, Pipe) else [c]
+                    lf.write("$ " + " | ".join(" ".join(map(str, x)) for x in stages) + "\n")
                     lf.flush()
                     if self.dry:
                         continue
                     last = i == len(t.cmds) - 1
                     out = open(t.stdout, "wb") if (last and t.stdout) else lf
                     try:
-                        rc = subprocess.run(list(map(str, c)), stdout=out, stderr=lf).returncode
+                        rc = self._exec(stages, out, lf)
                     finally:
                         if out is not lf:
                             out.close()
@@ -89,6 +96,19 @@ class Runner:
                 stamp.write_text(json.dumps({"seconds": round(time.time() - start, 1)}))
             finished.add(t.name)
             self._cleanup(finished)
+
+    @staticmethod
+    def _exec(stages, out, lf) -> int:
+        procs, prev = [], None
+        for k, st in enumerate(stages):
+            p = subprocess.Popen(list(map(str, st)), stdin=prev,
+                                 stdout=out if k == len(stages) - 1 else subprocess.PIPE, stderr=lf)
+            if prev is not None:
+                prev.close()           # let upstream receive SIGPIPE if downstream dies
+            prev = p.stdout
+            procs.append(p)
+        rcs = [p.wait() for p in procs]
+        return next((rc for rc in rcs if rc != 0), 0)
 
     def _cleanup(self, finished: set[str]) -> None:
         if self.keep or self.dry:

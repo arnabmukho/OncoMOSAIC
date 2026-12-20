@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, pipeline, samplesheet
+from . import resources, __version__, pipeline, samplesheet
 from .config import free_space_gb, load_config
 from .reference import Reference
 
@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--online-annotation", action="store_true", help="enrich variants via MyVariant.info")
     run.add_argument("--keep-intermediates", action="store_true")
     run.add_argument("--dry-run", action="store_true", help="print commands without running")
+    run.add_argument("--ignore-disk-check", dest="ignore_disk", action="store_true",
+                     help="start even if the free-space estimate says the disk is too small")
 
     sub.add_parser("check", help="verify the bundled tools run on this computer")
     val = sub.add_parser("validate", help="check a samplesheet")
@@ -67,16 +69,25 @@ def main(argv: list[str] | None = None) -> int:
     sheet = samplesheet.load(a.samplesheet, check_files=not a.dry_run)
     out = Path(a.outdir).resolve()
     reference = Reference(cfg, a.reference)
+    budget = resources.plan(cfg)
+    logging.info("resources: %s", budget.describe())
+    assays = {x.assay for x in sheet.samples}
+    if assays & {"WES", "WGS", "TARGETED"} and budget.ram_gb < resources.BWA_INDEX_GB + resources.OS_RESERVE_GB:
+        logging.warning("only %.1f GB RAM for DNA alignment; the GRCh38 index needs %.1f GB. The run will "
+                        "continue but the OS will page to disk and alignment will be much slower.",
+                        budget.ram_gb, resources.BWA_INDEX_GB + resources.OS_RESERVE_GB)
     if not a.dry_run:
-        assays = {x.assay for x in sheet.samples}
+        need, have = resources.check_disk(sheet, out)
+        logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)
+        if have < need and not a.ignore_disk:
+            logging.error("not enough free disk at %s (need about %.0f GB, have %.0f GB). Free space, choose "
+                          "another results folder, or pass --ignore-disk-check.", out, need, have)
+            return 2
         bed = cfg.get("targets_bed")
         packs = reference.packs_for(assays, whole_genome_known_sites=not bed)
         reference.install(packs)
         if bed and assays & {"WES", "WGS", "TARGETED"}:
             reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))
-        need, have = pipeline.estimate_disk(sheet), free_space_gb(out)
-        if have < need:
-            logging.warning("free space %.0f GB < estimated peak %.0f GB", have, need)
     os.environ["ONCOMOSAIC_TMP"] = str(out / "tmp")
     (out / "tmp").mkdir(parents=True, exist_ok=True)
     (out / "run_config.json").write_text(json.dumps(cfg, indent=2, default=str))

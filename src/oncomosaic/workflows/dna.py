@@ -4,14 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..reference import Reference
-from ..runner import Runner, Task
+from ..runner import Pipe, Runner, Task
+from ..resources import plan
 from ..tools import find, java_jar
 from . import preprocess
 from .. import annotate, vcfutil
 
 
 def gatk(cfg: dict, *args) -> list:
-    mem = max(2, min(cfg["max_memory_gb"] - 1, 16))
+    mem = plan(cfg).java_heap_gb
     jar = java_jar("gatk-package-local.jar")
     return [jar[0], f"-Xmx{mem}g", *jar[1:], *args]
 
@@ -25,21 +26,21 @@ def align(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     t1, t2 = preprocess.add(r, s, cfg, out)
     adir = out / "alignment" / s.sample
     th = cfg["threads"]
+    b = plan(cfg)
     rg = f"@RG\\tID:{s.sample}\\tSM:{s.sample}\\tPL:ILLUMINA\\tLB:{s.sample}"
-    sam = adir / f"{s.sample}.unsorted.sam"
-    # -K fixes the batch size => byte-identical output regardless of thread count / platform.
-    bwa = [find("bwa"), "mem", "-t", th, "-K", cfg["dna"]["bwa_batch_size"], "-Y", "-R", rg,
-           ref.bwa_index, t1] + ([t2] if t2 else [])
-    r.add(Task(f"bwa_{s.sample}", [sam], inputs=[t1] + ([t2] if t2 else []),
-               cmds=[bwa], stdout=sam, temp=[sam]))
-    fix = adir / f"{s.sample}.fixmate.bam"
     srt = adir / f"{s.sample}.sorted.bam"
     md = adir / f"{s.sample}.markdup.bam"
     st = find("samtools")
-    mem = f"{max(256, int(cfg['max_memory_gb'] * 1024 * 0.5 / th))}M"
-    r.add(Task(f"sort_{s.sample}", [srt], inputs=[sam], temp=[fix, srt], cmds=[
-        [st, "fixmate", "-m", "-@", th, sam, fix],
-        [st, "sort", "-@", th, "-m", mem, "-T", adir / "tmp", "-o", srt, fix]]))
+    # bwa -> fixmate -> sort as one stream: no SAM / unsorted BAM is written to disk
+    # (for 30x WGS that intermediate alone would be >300 GB). -K fixes the batch size, so
+    # output is byte-identical regardless of thread count or platform.
+    bwa = [find("bwa"), "mem", "-t", b.align_threads, "-K", cfg["dna"]["bwa_batch_size"], "-Y", "-R", rg,
+           ref.bwa_index, t1] + ([t2] if t2 else [])
+    r.add(Task(f"bwa_{s.sample}", [srt], inputs=[t1] + ([t2] if t2 else []), temp=[srt], cmds=[
+        Pipe([bwa,
+              [st, "fixmate", "-m", "-u", "-", "-"],
+              [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", adir / "tmp",
+               "-o", srt, "-"]])]))
     r.add(Task(f"markdup_{s.sample}", [md], inputs=[srt], temp=[md], cmds=[
         [st, "markdup", "-@", th, "-s", "-f", adir / "markdup.stats.txt", srt, md],
         [st, "index", md]]))

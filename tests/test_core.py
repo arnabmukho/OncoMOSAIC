@@ -91,3 +91,25 @@ def test_tpm_math(tmp_path):
     tpm = {r[0]: float(r[5]) for r in rows}
     assert abs(sum(tpm.values()) - 1e6) < 1
     assert abs(tpm["A"] / tpm["B"] - (150 / 1.5) / (400 / 2.0)) < 1e-3
+
+
+def test_low_memory_budget():
+    from oncomosaic.resources import plan
+    b = plan({"max_memory_gb": 8, "threads": 8})
+    assert b.low_memory and b.sort_mem_mb >= 128 and b.java_heap_gb <= 6 and b.hisat2_mmap is False
+    b4 = plan({"max_memory_gb": 4, "threads": 4})
+    assert b4.hisat2_mmap and b4.java_heap_gb >= 1 and b4.align_threads >= 1
+    big = plan({"max_memory_gb": 64, "threads": 32})
+    assert not big.low_memory and big.java_heap_gb == 16
+
+
+def test_pipe_runner(tmp_path):
+    import sys
+    from oncomosaic.runner import Pipe, Runner, Task
+    out = tmp_path / "o.txt"
+    r = Runner(tmp_path)
+    r.add(Task("p", [out], cmds=[Pipe([[sys.executable, "-c", "print('a\\nb\\nc')"],
+                                        [sys.executable, "-c", "import sys; print(len(sys.stdin.read().split()))"]])],
+               stdout=out))
+    r.run()
+    assert out.read_text().strip() == "3"

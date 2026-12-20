@@ -8,7 +8,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..reference import Reference
-from ..runner import Runner, Task
+from ..resources import plan
+from ..runner import Pipe, Runner, Task
 from ..tools import find
 from . import preprocess
 
@@ -19,16 +20,17 @@ def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     t1, t2 = preprocess.add(r, s, cfg, out)
     d = out / "rna" / s.sample
     th, st = cfg["threads"], find("samtools")
-    sam = d / f"{s.sample}.sam"
     bam = d / f"{s.sample}.bam"
+    b = plan(cfg)
     reads = ["-1", t1, "-2", t2] if t2 else ["-U", t1]
-    # --reorder keeps SAM order equal to input order => thread-independent output.
-    r.add(Task(f"hisat2_{s.sample}", [sam], inputs=[p for p in (t1, t2) if p], temp=[sam], cmds=[
-        [find("hisat2"), "-p", th, "--reorder", "--seed", cfg["seed"], "--no-unal",
-         "--rg-id", s.sample, "--rg", f"SM:{s.sample}", "-x", ref.hisat2_index, *reads,
-         "-S", sam, "--summary-file", d / "hisat2.summary.txt"]]))
-    r.add(Task(f"rnasort_{s.sample}", [bam], inputs=[sam], cmds=[
-        [st, "sort", "-@", th, "-T", d / "tmp", "-o", bam, sam], [st, "index", bam]]))
+    # HISAT2 streams into sort (no SAM on disk). --reorder keeps output order equal to input
+    # order => thread-independent; --mm memory-maps the index on low-RAM machines (same result).
+    r.add(Task(f"hisat2_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p], cmds=[
+        Pipe([[find("hisat2"), "-p", th, *(["--mm"] if b.hisat2_mmap else []), "--reorder", "--seed", cfg["seed"],
+               "--no-unal", "--rg-id", s.sample, "--rg", f"SM:{s.sample}", "-x", ref.hisat2_index, *reads,
+               "--summary-file", d / "hisat2.summary.txt"],
+              [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", d / "tmp", "-o", bam, "-"]]),
+        [st, "index", bam]]))
     counts = d / f"{s.sample}.counts.tsv"
     rc = cfg["rna"]
     r.add(Task(f"counts_{s.sample}", [counts], inputs=[bam], cmds=[

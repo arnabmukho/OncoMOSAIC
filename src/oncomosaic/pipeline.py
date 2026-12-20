@@ -8,14 +8,6 @@ from .runner import Runner, Task
 from .samplesheet import DNA_ASSAYS, METH_ASSAYS, Samplesheet
 from .workflows import dna, methylation, rna
 
-# Rough peak disk use per sample (GB) for the pre-flight space check.
-DISK_GB = {"WGS": 250, "WES": 30, "TARGETED": 5, "RNA": 25}
-
-
-def estimate_disk(sheet: Samplesheet) -> float:
-    return sum(DISK_GB.get(s.assay, 1) for s in sheet.samples)
-
-
 def build(sheet: Samplesheet, cfg: dict, ref: Reference, out: Path, dry_run: bool = False) -> Runner:
     r = Runner(out, keep_intermediates=cfg["keep_intermediates"], dry_run=dry_run)
     modes = set(cfg["mode"])
