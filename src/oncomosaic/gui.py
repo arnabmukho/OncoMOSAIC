@@ -297,6 +297,11 @@ class Main(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OncoMOSAIC")
+    from PySide6.QtGui import QIcon
+    from importlib import resources
+    icon = resources.files("oncomosaic.data").joinpath("icon.png")
+    if icon.is_file():
+        app.setWindowIcon(QIcon(str(icon)))
     m = Main(); m.show()
     sys.exit(app.exec())
 

@@ -1,4 +1,4 @@
-<p align="center"><img src="packaging/app/icon.png" width="96" alt=""></p>
+<p align="center"><img src="packaging/app/icon-512.png" width="128" alt=""></p>
 
 # OncoMOSAIC
 
