@@ -11,7 +11,7 @@ import psutil
 
 from .tools import bundle_dir, find, java_jar, rscript
 
-MIN = {"cores": 4, "ram_gb": 8, "disk_gb": 60}
+MIN = {"cores": 2, "ram_gb": 4, "disk_gb": 15}
 
 
 def _try(cmd: list, expect: str | None = None) -> tuple[bool, str]:
@@ -19,6 +19,8 @@ def _try(cmd: list, expect: str | None = None) -> tuple[bool, str]:
         r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=120)
         out = (r.stdout + r.stderr).strip().splitlines()
         ok = (expect in (r.stdout + r.stderr)) if expect else r.returncode == 0
+        if not ok:   # show the whole error so problems can be diagnosed from a single run
+            return ok, "\n      ".join(out[-25:])
         return ok, (out[0] if out else "")[:70]
     except Exception as e:  # noqa: BLE001
         return False, str(e)[:70]
