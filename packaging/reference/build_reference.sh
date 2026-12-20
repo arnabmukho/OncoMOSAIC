@@ -58,7 +58,7 @@ knownsites)
   # ClinVar uses 1..22/X/Y/MT without contig header lines: rename in the text stream.
   clinvar() { gzip -dc | awk 'BEGIN{OFS="\t"; while((getline l < "GRCh38.fa.fai")>0){split(l,f,"\t"); c[++n]="##contig=<ID=" f[1] ",length=" f[2] ">"}}
     /^##contig/{next} /^#CHROM/{for(i=1;i<=n;i++) print c[i]; print; next} /^#/{print; next}
-    {$1=($1=="MT")?"chrM":"chr"$1; print}'; }
+    $1 ~ /^([0-9]+|X|Y|MT)$/ {$1=($1=="MT")?"chrM":"chr"$1; print}'; }
   # slim <url> <out> <pre-fn> <INFO fields to keep: "" = none>
   # Sites-only, primary chromosomes only, header rebuilt from the GENCODE FASTA index, sorted, tabix-indexed.
   slim() {
