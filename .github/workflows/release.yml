@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/OncoMOSAIC/example
-          curl -fsSL --retry 10 --retry-all-errors -o ex.tgz "https://github.com/$GITHUB_REPOSITORY/releases/download/reference-GRCh38-gencode50/oncomosaic-example-data.tar.gz"
+          curl -fsSL --retry 10 --retry-delay 5 --retry-connrefused -o ex.tgz "https://github.com/$GITHUB_REPOSITORY/releases/download/reference-GRCh38-gencode50/oncomosaic-example-data.tar.gz"
           tar -xzf ex.tgz -C dist/OncoMOSAIC/example && rm ex.tgz && du -sh dist/OncoMOSAIC/example
       - name: move engines into runtime packs (downloaded on first use) and publish them
         run: |
