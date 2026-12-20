@@ -81,9 +81,9 @@ QHeaderView::section {{ background: #f1eadb; border: none; border-bottom: 1px so
     font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 9pt; }}
 QListWidget#steps {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
 QListWidget#steps::item {{ padding: 5px 4px; }}
-QProgressBar {{ background: #ebe3d2; border: none; border-radius: 5px; height: 10px; text-align: center; color: transparent; }}
+QProgressBar {{ background: #ebe3d2; border: none; border-radius: 10px; text-align: center; color: #14213d; font-weight: 600; font-size: 12px; }}
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {DNA}, stop:0.5 {RNA}, stop:1 {METH});
-    border-radius: 5px; }}
+    border-radius: 10px; }}
 QScrollArea {{ border: none; background: transparent; }}
 """
 
@@ -483,7 +483,7 @@ class Main(QMainWindow):
         top.addWidget(self.run_btn); top.addWidget(self.dry_btn); top.addWidget(self.stop_btn); top.addStretch()
         self.status = label("Ready.", "subtitle"); top.addWidget(self.status)
         v.addLayout(top)
-        self.progress = QProgressBar(); self.progress.setFixedHeight(10); v.addWidget(self.progress)
+        self.progress = QProgressBar(); self.progress.setFixedHeight(20); self.progress.setFormat("overall %p%"); self.progress.setTextVisible(True); self.progress.setAlignment(Qt.AlignCenter); v.addWidget(self.progress)
         f, l = card()
         hl = QHBoxLayout(); hl.addWidget(label("Pipeline", "cardtitle")); hl.addStretch(); hl.addWidget(Legend())
         l.addLayout(hl)

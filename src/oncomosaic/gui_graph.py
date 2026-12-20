@@ -9,12 +9,14 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPainterPathStroker, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QRadialGradient
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView
 
 PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
 ST_COL = {RUNNING: QColor("#f2b632"), DONE: QColor("#2f9e62"), FAILED: QColor("#d64541")}
 INK = QColor("#14213d")
+BASES = ["#2fae6b", "#3a9bdc", "#f2b632", "#ff6b6b"]
+BASE_OF = {"A": "#7ee0a1", "C": "#8cc8ff", "G": "#ffd166", "T": "#ff8f8f"}
 LINES = {  # line id: (colour, legend)
     "DNA": ("#3a9bdc", "Genome: WES · WGS · panels"),
     "RNA": ("#8f63e8", "Transcriptome: total RNA-seq"),
@@ -191,7 +193,7 @@ class Station(Node):
         return self.pos()
 
     def boundingRect(self):
-        return QRectF(-70, -48, 140, 96)
+        return QRectF(-70, -48, 140, 96).united(QRectF(10, -34, 52, 24))
 
     def set_state(self, st):
         self.state = st
@@ -222,6 +224,11 @@ class Station(Node):
             p.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5)); p.drawLine(QPointF(4.5, -4.5), QPointF(-4.5, 4.5))
         elif self.state == RUNNING:
             p.setPen(Qt.NoPen); p.setBrush(QColor("white")); p.drawEllipse(QPointF(0, 0), 3.5, 3.5)
+        if self.state == RUNNING and getattr(self, "pct", None) is not None:
+            chip = QRectF(14, -30, 44, 18)
+            p.setPen(Qt.NoPen); p.setBrush(ST_COL[RUNNING]); p.drawRoundedRect(chip, 9, 9)
+            fc = QFont("Segoe UI"); fc.setPointSizeF(8); fc.setBold(True); p.setFont(fc)
+            p.setPen(INK); p.drawText(chip, Qt.AlignCenter, f"{int(self.pct)}%")
         f = QFont("Segoe UI"); f.setPointSizeF(9); f.setBold(True); p.setFont(f)
         p.setPen(QColor("#b9b09d") if dim else QColor("#1b1f2a"))
         rect = QRectF(-70, -46, 140, 26) if self.where == "above" else QRectF(-70, 20, 140, 26)
@@ -229,37 +236,89 @@ class Station(Node):
 
 
 class FileBadge(Node):
+    """Format-specific file card: coloured gradient tile with a glyph for the data type, a
+    format pill, and (on output files) a ring showing how far that omics line has got."""
     def __init__(self, fid, label, line):
         super().__init__()
         self.fid, self.label, self.line = fid, label, line
         self.active = True
+        self.pct = None          # 0..100 on output files while a run is active
         self.setZValue(3)
 
-    W, H = 62, 74
+    W, H = 64, 76
 
     def anchor(self, out=True):
         return self.pos() + QPointF(self.W / 2 if out else -self.W / 2, 0)
 
     def boundingRect(self):
-        return QRectF(-self.W / 2 - 6, -self.H / 2 - 4, self.W + 12, self.H + 8)
+        return QRectF(-self.W / 2 - 14, -self.H / 2 - 14, self.W + 28, self.H + 40)
+
+    def _glyph(self, p, c, box):
+        cx, cy = box.center().x(), box.center().y()
+        p.setPen(Qt.NoPen)
+        if self.label == "fastq":            # short reads of varying length
+            for i, (dx, ln) in enumerate([(-12, 22), (-4, 26), (-14, 18), (-6, 24)]):
+                p.setBrush(QColor(BASES[i % 4])); p.drawRoundedRect(QRectF(cx + dx, cy - 13 + i * 7, ln, 4.2), 2, 2)
+        elif self.label == "bam":            # reads stacked on a reference line
+            p.setBrush(QColor(255, 255, 255, 230)); p.drawRect(QRectF(cx - 18, cy + 10, 36, 2.2))
+            for i, (dx, ln) in enumerate([(-18, 20), (-6, 22), (-14, 16), (0, 18)]):
+                p.setBrush(QColor(255, 255, 255, 140 + 25 * i)); p.drawRoundedRect(QRectF(cx + dx, cy - 12 + i * 5.5, ln, 3.6), 1.8, 1.8)
+        elif self.label == "vcf":            # lollipop variant plot
+            p.setBrush(QColor(255, 255, 255, 230)); p.drawRect(QRectF(cx - 18, cy + 10, 36, 2.2))
+            for dx, h, col in [(-12, 14, "#ff6b6b"), (-3, 22, "#ffd166"), (7, 10, "#ffffff"), (14, 17, "#ff6b6b")]:
+                p.setPen(QPen(QColor(255, 255, 255, 220), 1.4)); p.drawLine(QPointF(cx + dx, cy + 10), QPointF(cx + dx, cy + 10 - h))
+                p.setPen(Qt.NoPen); p.setBrush(QColor(col)); p.drawEllipse(QPointF(cx + dx, cy + 10 - h), 3.4, 3.4)
+        elif self.label == "tsv":            # matrix / heat-map grid
+            for r_ in range(4):
+                for k in range(4):
+                    a_ = 90 + ((r_ * 37 + k * 53) % 160)
+                    p.setBrush(QColor(255, 255, 255, a_)); p.drawRoundedRect(QRectF(cx - 17 + k * 9, cy - 15 + r_ * 8, 7.5, 6.5), 1.5, 1.5)
+        elif self.label == "idat":           # bead-array dots
+            for r_ in range(4):
+                for k in range(5):
+                    col = QColor("#ff6b6b") if (r_ + k) % 3 == 0 else QColor("#7ee0a1") if (r_ * k) % 4 == 1 else QColor(255, 255, 255, 200)
+                    p.setBrush(col); p.drawEllipse(QPointF(cx - 16 + k * 8, cy - 12 + r_ * 8), 2.6, 2.6)
+        else:                                # fasta: coloured sequence letters
+            f = QFont("Consolas"); f.setPointSizeF(8.5); f.setBold(True); p.setFont(f)
+            seq = ["ACGT", "TGCA", "GATC"]
+            for r_, row in enumerate(seq):
+                for k, ch in enumerate(row):
+                    p.setPen(QColor(BASE_OF[ch])); p.drawText(QRectF(cx - 18 + k * 9, cy - 17 + r_ * 11, 9, 11), Qt.AlignCenter, ch)
 
     def paint(self, p, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
-        w, h, fold = self.W, self.H, 16
-        x0, y0 = -w / 2 + 6, -h / 2
-        page = QPainterPath(QPointF(x0, y0))
-        page.lineTo(x0 + w - 12 - fold, y0); page.lineTo(x0 + w - 12, y0 + fold)
-        page.lineTo(x0 + w - 12, y0 + h); page.lineTo(x0, y0 + h); page.closeSubpath()
         dim = not self.active
-        p.setPen(QPen(QColor("#cfc6b3") if dim else INK, 2)); p.setBrush(QColor("white")); p.drawPath(page)
-        corner = QPainterPath(QPointF(x0 + w - 12 - fold, y0))
-        corner.lineTo(x0 + w - 12 - fold, y0 + fold); corner.lineTo(x0 + w - 12, y0 + fold); corner.closeSubpath()
-        p.setBrush(QColor("#cfc6b3") if dim else INK); p.drawPath(corner)
-        band = QRectF(-w / 2, -11, w, 24)
-        p.setPen(Qt.NoPen); p.setBrush(QColor("#d9d1bf") if dim else QColor("#111111"))
-        p.drawRoundedRect(band, 6, 6)
-        f = QFont("Segoe UI"); f.setPointSizeF(11); f.setBold(True); p.setFont(f)
-        p.setPen(QColor("white")); p.drawText(band, Qt.AlignCenter, self.label)
+        c = QColor(LINES[self.line][0]) if not dim else QColor("#cfc6b3")
+        w, h, fold = self.W, self.H - 16, 13
+        x0, y0 = -w / 2, -self.H / 2
+        # soft shadow
+        p.setPen(Qt.NoPen); p.setBrush(QColor(20, 33, 61, 0 if dim else 38))
+        p.drawRoundedRect(QRectF(x0 + 2, y0 + 4, w, h), 10, 10)
+        page = QPainterPath(); page.moveTo(x0 + 10, y0); page.lineTo(x0 + w - fold, y0); page.lineTo(x0 + w, y0 + fold)
+        page.lineTo(x0 + w, y0 + h - 10); page.quadTo(x0 + w, y0 + h, x0 + w - 10, y0 + h)
+        page.lineTo(x0 + 10, y0 + h); page.quadTo(x0, y0 + h, x0, y0 + h - 10)
+        page.lineTo(x0, y0 + 10); page.quadTo(x0, y0, x0 + 10, y0)
+        g = QLinearGradient(QPointF(x0, y0), QPointF(x0 + w, y0 + h))
+        g.setColorAt(0, c.lighter(125)); g.setColorAt(1, c.darker(135))
+        p.setBrush(g); p.drawPath(page)
+        corner = QPainterPath(); corner.moveTo(x0 + w - fold, y0); corner.lineTo(x0 + w - fold, y0 + fold - 3)
+        corner.quadTo(x0 + w - fold, y0 + fold, x0 + w - fold + 3, y0 + fold); corner.lineTo(x0 + w, y0 + fold); corner.closeSubpath()
+        p.setBrush(QColor(255, 255, 255, 120)); p.drawPath(corner)
+        if not dim:
+            self._glyph(p, c, QRectF(x0, y0 + 4, w, h - 4))
+        # format pill
+        pill = QRectF(-26, y0 + h + 4, 52, 18)
+        p.setPen(QPen(c, 1.4)); p.setBrush(QColor("#fffdf8")); p.drawRoundedRect(pill, 9, 9)
+        f = QFont("Segoe UI"); f.setPointSizeF(8.5); f.setBold(True); p.setFont(f)
+        p.setPen(c.darker(130)); p.drawText(pill, Qt.AlignCenter, "." + self.label)
+        # progress ring for output files
+        if self.pct and not dim:
+            rr = QRectF(x0 + w - 12, y0 - 12, 26, 26)
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#fffdf8")); p.drawEllipse(rr)
+            p.setPen(QPen(QColor("#e8e0cf"), 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(rr.adjusted(2, 2, -2, -2))
+            ring = ST_COL[DONE] if self.pct >= 100 else ST_COL[RUNNING]
+            p.setPen(QPen(ring, 3, Qt.SolidLine, Qt.RoundCap)); p.drawArc(rr.adjusted(2, 2, -2, -2), 90 * 16, -int(self.pct * 3.6 * 16))
+            f.setPointSizeF(6.5); p.setFont(f); p.setPen(INK); p.drawText(rr, Qt.AlignCenter, f"{int(self.pct)}")
 
 
 class PipelineGraph(QGraphicsView):
@@ -274,6 +333,7 @@ class PipelineGraph(QGraphicsView):
         self.setFrameShape(QGraphicsView.NoFrame)
         self.setFixedHeight(520)
         self.items_: dict[str, Node] = {}
+        self.running = False; self.current = []; self.sample_lane = {}
         self.tracks: list[Track] = []
         self.prefix: dict[str, tuple] = {}
         self.sample_lane: dict[str, str] = {}
@@ -328,7 +388,10 @@ class PipelineGraph(QGraphicsView):
     # ---------------- state ----------------
     def reset(self, lanes: set[str], sample_lane: dict[str, str]):
         lanes = lanes or {"DNA", "RNA", "METH"}
-        self.sample_lane = sample_lane; self.current = []
+        self.sample_lane = sample_lane; self.current = []; self.running = False
+        for fid in self.OUT.values():
+            if fid in self.items_:
+                self.items_[fid].pct = None
         for it in self.items_.values():
             ln = it.line
             it.active = ln in lanes or (ln == "REF" and lanes & {"DNA", "RNA"}) or (ln == "QC" and "DNA" in lanes)
@@ -366,15 +429,33 @@ class PipelineGraph(QGraphicsView):
             if st[sid].state != FAILED:
                 st[sid].set_state(DONE if already_done else RUNNING)
         self.current = [] if already_done else hits
+        self.running = True; self._update_progress()
         for t in self.tracks:
             t.train = 0.0 if (isinstance(t.b, Station) and t.b.sid in self.current and t.line != "REF") else None
             t.update()
+
+    OUT = {"DNA": "f_vcf", "RNA": "f_counts", "METH": "f_beta"}
+
+    def _update_progress(self):
+        st = self._stations()
+        for lane, fid in self.OUT.items():
+            mine = [x for x in st.values() if x.line == lane and x.active]
+            if not mine:
+                continue
+            done = sum(1 for x in mine if x.state == DONE)
+            run = sum(0.5 for x in mine if x.state == RUNNING)
+            pct = 100.0 * (done + run) / len(mine)
+            self.items_[fid].pct = pct if self.running else (pct if done else None)
+            self.items_[fid].update()
+            for x in mine:
+                x.pct = pct; x.update()
 
     def finished(self, ok: bool):
         st = self._stations()
         for sid in self.current:
             st[sid].set_state(DONE if ok else FAILED)
         self.current = []
+        self.running = False; self._update_progress()
         for t in self.tracks:
             t.train = None; t.update()
 
