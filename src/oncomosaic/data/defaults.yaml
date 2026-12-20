@@ -39,7 +39,7 @@ annotation:
 rna:
   aligner: hisat2
   strandedness: auto             # auto | unstranded | forward | reverse
-  counts: htseq                  # gene-level raw counts on GENCODE gene_id
+  counts: featurecounts          # gene-level raw counts on GENCODE gene_id
   feature_type: exon
   min_mapq: 10
   outputs: [counts, tpm, fpkm]

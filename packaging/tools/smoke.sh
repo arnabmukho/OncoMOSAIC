@@ -24,6 +24,9 @@ samtools$X view a.bam | cut -f1-9 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS
 bcftools$X mpileup -f ref.fa a.bam 2>/dev/null | bcftools$X call -mv 2>/dev/null | grep -v '^##' | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/bcftools_calls  /'
 hisat2-build-s$X -q ref.fa hs
 hisat2-align-s$X -p 2 --reorder -x hs -1 t1.fq -2 t2.fq --no-unal 2>/dev/null | grep -v '^@' | cut -f1-9 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/hisat2_alignments  /'
+printf 'chrT\tS\tgene\t1\t9000\t.\t+\t.\tgene_id "G1";\nchrT\tS\texon\t1\t9000\t.\t+\t.\tgene_id "G1"; transcript_id "T1";\nchrT\tS\tgene\t10001\t19000\t.\t-\t.\tgene_id "G2";\nchrT\tS\texon\t10001\t19000\t.\t-\t.\tgene_id "G2"; transcript_id "T2";\n' > g.gtf
+featureCounts$X -a g.gtf -p --countReadPairs -T 2 -o fc.txt a.bam >/dev/null 2>&1
+grep -v '^#' fc.txt | cut -f1,6,7 | md5sum | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/featurecounts  /'
 "$T/jre/bin/java$X" -version 2>&1 | head -1
 "$T/jre/bin/java$X" -jar "$T/share/gatk-package-local.jar" --version 2>&1 | grep -i 'version' | head -1
 mkdir -p fqc

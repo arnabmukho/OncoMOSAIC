@@ -42,7 +42,7 @@ All defaults live in [`defaults.yaml`](src/oncomosaic/data/defaults.yaml); pass 
 - **DNA:** BWA-MEM → samtools fixmate/sort/markdup → GATK BQSR
   - germline: GATK HaplotypeCaller + hard filtering
   - somatic: GATK Mutect2 (gnomAD germline resource, panel of normals, contamination, orientation bias) + VarScan2; consensus of ≥2 callers
-- **RNA:** HISAT2 → automatic strandedness detection → gene-level counts (htseq-count union) → TPM/FPKM, cohort matrices
+- **RNA:** HISAT2 → automatic strandedness detection → gene-level counts (featureCounts) → TPM/FPKM, cohort matrices
 - **Methylation:** minfi (Noob / Funnorm / quantile / SWAN), detection-P QC, SNP-probe removal, beta & M values
 
 ## Low-spec machines

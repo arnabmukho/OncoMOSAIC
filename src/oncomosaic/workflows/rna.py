@@ -1,4 +1,4 @@
-"""Total RNA-seq: HISAT2 -> sort -> gene raw counts (GENCODE gene_id) -> TPM / FPKM."""
+"""Total RNA-seq: HISAT2 -> sort -> featureCounts gene raw counts (GENCODE gene_id) -> TPM / FPKM."""
 from __future__ import annotations
 
 import csv
@@ -12,7 +12,7 @@ from ..runner import Runner, Task
 from ..tools import find
 from . import preprocess
 
-STRAND = {"unstranded": "no", "forward": "yes", "reverse": "reverse"}
+FC_STRAND = {"unstranded": "0", "forward": "1", "reverse": "2"}
 
 
 def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
@@ -32,32 +32,55 @@ def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     counts = d / f"{s.sample}.counts.tsv"
     rc = cfg["rna"]
     r.add(Task(f"counts_{s.sample}", [counts], inputs=[bam], cmds=[
-        lambda: count_genes(bam, ref.gtf, counts, rc["strandedness"], rc["min_mapq"], bool(t2))]))
+        lambda: count_genes(bam, ref.gtf, counts, rc["strandedness"], rc["min_mapq"], bool(t2), th)]))
     return counts
 
 
+def _gene_intervals(gtf: Path):
+    """chrom -> sorted list of (start, end, strand) for genes (for strandedness inference)."""
+    genes: dict[str, list] = defaultdict(list)
+    opener = gzip.open if str(gtf).endswith(".gz") else open
+    with opener(gtf, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.split("\t", 8)
+            if len(f) > 6 and f[2] == "gene":
+                genes[f[0]].append((int(f[3]), int(f[4]), f[6]))
+    for c in genes:
+        genes[c].sort()
+    return genes
+
+
 def detect_strand(bam: Path, gtf: Path, n: int = 200000) -> str:
-    """Infer library strandedness from the first n reads against gene strands."""
-    import HTSeq
-    genes = HTSeq.GenomicArrayOfSets("auto", stranded=False)
-    strand_of = {}
-    for f in HTSeq.GFF_Reader(str(gtf)):
-        if f.type == "gene":
-            genes[f.iv] += f.attr["gene_id"]
-            strand_of[f.attr["gene_id"]] = f.iv.strand
-    same = opp = 0
-    for i, a in enumerate(HTSeq.BAM_Reader(str(bam))):
-        if i >= n:
-            break
-        if not a.aligned or (a.paired_end and a.pe_which != "first"):
+    """Infer library strandedness from read-1 orientation vs. gene strand (unique-gene reads only)."""
+    import bisect
+    import subprocess
+    genes = _gene_intervals(gtf)
+    starts = {c: [g[0] for g in v] for c, v in genes.items()}
+    maxlen = 2_500_000
+    same = opp = seen = 0
+    # primary, mapped, MAPQ>=10; skip read 2 of pairs
+    p = subprocess.Popen([find("samtools"), "view", "-F", "0x994", "-q", "10", str(bam)],
+                         stdout=subprocess.PIPE, text=True)
+    for line in p.stdout:
+        f = line.split("\t", 4)
+        flag, chrom, pos = int(f[1]), f[2], int(f[3])
+        if chrom not in genes:
             continue
-        ids = set()
-        for _, v in genes[a.iv].steps():
-            ids |= v
-        if len(ids) == 1:
-            (g,) = ids
-            same += strand_of[g] == a.iv.strand
-            opp += strand_of[g] != a.iv.strand
+        i = bisect.bisect_right(starts[chrom], pos)
+        hits = {g[2] for g in genes[chrom][max(0, i - 200):i] if g[1] >= pos and g[0] >= pos - maxlen}
+        if len(hits) != 1:
+            continue
+        read_strand = "-" if flag & 16 else "+"
+        if (read_strand == hits.pop()):
+            same += 1
+        else:
+            opp += 1
+        seen += 1
+        if seen >= n:
+            break
+    p.kill(); p.wait()
     tot = same + opp or 1
     if same / tot > 0.8:
         return "forward"
@@ -66,24 +89,28 @@ def detect_strand(bam: Path, gtf: Path, n: int = 200000) -> str:
     return "unstranded"
 
 
-def count_genes(bam: Path, gtf: Path, out: Path, strand: str, min_mapq: int, paired: bool) -> None:
-    import contextlib, sys
-    from HTSeq.scripts import count as htseq_count   # in-process: works inside frozen app
+def count_genes(bam: Path, gtf: Path, out: Path, strand: str, min_mapq: int, paired: bool, threads: int = 1) -> None:
+    """Gene-level raw counts with featureCounts (exon features, gene_id meta-features, unique reads)."""
+    import subprocess
     if strand == "auto":
         strand = detect_strand(bam, gtf)
-    raw = out.with_suffix(".htseq.txt")
-    argv = ["htseq-count", "-f", "bam", "-r", "pos", "-s", STRAND[strand], "-t", "exon",
-            "-i", "gene_id", "-a", str(min_mapq), "-m", "union", "--nonunique", "none",
-            str(bam), str(gtf)]
-    old_argv = sys.argv
-    try:
-        sys.argv = argv
-        with raw.open("w") as fh, contextlib.redirect_stdout(fh):
-            htseq_count.main()
-    finally:
-        sys.argv = old_argv
+    fc_out = out.with_suffix(".featureCounts.txt")
+    cmd = [find("featureCounts"), "-a", str(gtf), "-F", "GTF", "-t", "exon", "-g", "gene_id",
+           "-s", FC_STRAND[strand], "-Q", str(min_mapq), "-T", str(threads), "--tmpDir", str(out.parent),
+           "-o", str(fc_out)]
+    if paired:
+        cmd += ["-p", "--countReadPairs", "-B", "-C"]
+    subprocess.run(cmd + [str(bam)], check=True)
+    raw = out.with_suffix(".raw.txt")
+    with fc_out.open() as fh, raw.open("w") as o:
+        for line in fh:
+            if line.startswith("#") or line.startswith("Geneid"):
+                continue
+            f = line.rstrip("\n").split("\t")
+            o.write(f"{f[0]}\t{f[-1]}\n")
     lengths, names, types = gene_info(gtf)
     write_expression(raw, out, lengths, names, types, strand)
+    raw.unlink()
 
 
 def gene_info(gtf: Path):

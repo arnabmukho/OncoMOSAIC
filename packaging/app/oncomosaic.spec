@@ -1,7 +1,7 @@
 # PyInstaller spec: one folder containing the GUI and the CLI engine sharing the same runtime.
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
-datas = collect_data_files("oncomosaic") + collect_data_files("HTSeq")
-hidden = collect_submodules("HTSeq") + ["oncomosaic.workflows.dna", "oncomosaic.workflows.rna",
+datas = collect_data_files("oncomosaic")
+hidden = ["oncomosaic.workflows.dna", "oncomosaic.workflows.rna",
                                         "oncomosaic.workflows.methylation", "oncomosaic.workflows.preprocess"]
 icon = "packaging/app/icon.ico"
 
