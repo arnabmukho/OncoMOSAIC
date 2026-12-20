@@ -9,10 +9,11 @@ if [ $WIN = 1 ]; then
   curl -fsSL --retry 5 -o "$W/r.exe" https://cran.r-project.org/bin/windows/base/old/$R_VER/R-$R_VER-win.exe
   "$W/r.exe" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //NOICONS //DIR="$(cygpath -w "$OUT/R")" //COMPONENTS=main,x64
   for i in $(seq 60); do [ -f "$OUT/R/bin/x64/R.exe" ] && break; sleep 5; done
-  R=("$OUT/R/bin/x64/R.exe" --no-echo --vanilla); REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=both; NCPU=1
+  R=("$OUT/R/bin/x64/Rscript.exe" --vanilla); REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=both; NCPU=1
 else
   curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
   sudo apt-get install -y "$W/r.deb"          # packages are installed at R's native prefix first
+  sudo chown -R "$(id -u):$(id -g)" /opt/R/$R_VER
   R=(/opt/R/$R_VER/bin/R --no-echo --vanilla); REPO="https://packagemanager.posit.co/cran/__linux__/jammy/$SNAP"; TYPE=source; NCPU=4
 fi
 "${R[@]}" -e "options(install.packages.compile.from.source='always')
@@ -29,7 +30,7 @@ suppressPackageStartupMessages(library(minfi)); cat('minfi', as.character(packag
 "
 # Copy into the bundle and make it relocatable (launcher computes R_HOME from its own location)
 if [ $WIN = 0 ]; then
-  sudo cp -a /opt/R/$R_VER "$OUT/R" && sudo chown -R "$(id -u):$(id -g)" "$OUT/R"
+  cp -a /opt/R/$R_VER "$OUT/R"
   RH="$OUT/R/lib/R"
   for f in "$RH/bin/R" "$OUT/R/bin/R"; do
     sed -i -e 's|^R_HOME_DIR=.*|R_HOME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." \&\& pwd)"|' \
@@ -37,6 +38,7 @@ if [ $WIN = 0 ]; then
   done
   sed -i "s|/opt/R/$R_VER/lib/R|\${R_HOME}|g" "$RH/etc/Renviron" "$RH/etc/ldpaths"
   rm -f "$OUT/R/bin/R"; ln -s ../lib/R/bin/R "$OUT/R/bin/R"
+  sudo rm -rf /opt/R/$R_VER                   # prove the bundle does not depend on the build prefix
 fi
 # Bundle shared libraries R needs that are not part of glibc (Linux AppImage portability)
 if [ $WIN = 0 ]; then

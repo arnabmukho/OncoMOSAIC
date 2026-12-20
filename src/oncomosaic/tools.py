@@ -69,7 +69,10 @@ def r_home() -> Path:
 def rscript(script) -> list:
     """Command prefix that runs an R script with the bundled, relocatable R."""
     home = r_home()
-    exe = home / "bin" / "x64" / "R.exe" if os.name == "nt" else home / "bin" / "R"
+    if os.name == "nt":
+        exe = home / "bin" / "x64" / "Rscript.exe"
+        return [str(exe if exe.exists() else find("Rscript")), "--vanilla", str(script)]
+    exe = home / "bin" / "R"                      # relocatable launcher (Rscript has a fixed prefix)
     if not exe.exists():
         exe = Path(find("R"))
     return [str(exe), "--no-echo", "--no-restore", "--vanilla", f"--file={script}", "--args"]

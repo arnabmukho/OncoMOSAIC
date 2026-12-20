@@ -2,12 +2,18 @@
 # Run the methylation script on minfiData 450K IDATs and print a checksum of beta values.
 set -euo pipefail
 T=$(cd "${1:?tools dir}" && pwd); HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
-case "$(uname -s)" in MINGW*|MSYS*) R="$T/R/bin/x64/R.exe"; P() { cygpath -m "$1"; } ;;
-  *) export R_HOME="$T/R/lib/R" LD_LIBRARY_PATH="$T/R/lib/R/lib"; R="$R_HOME/bin/R"; P() { echo "$1"; } ;; esac
+case "$(uname -s)" in
+  MINGW*|MSYS*) P() { cygpath -m "$1"; }
+    RE() { "$T/R/bin/x64/Rscript.exe" --vanilla -e "$@"; }
+    RF() { local f=$1; shift; "$T/R/bin/x64/Rscript.exe" --vanilla "$f" "$@"; } ;;
+  *) P() { echo "$1"; }
+    RE() { "$T/R/lib/R/bin/R" --no-echo --vanilla -e "$@"; }
+    RF() { local f=$1; shift; "$T/R/lib/R/bin/R" --no-echo --no-restore --vanilla --file="$f" --args "$@"; } ;;
+esac
 W=$(mktemp -d); mkdir -p "$W/lib"
-"$R" --no-echo --vanilla -e "options(repos=c(CRAN='https://cloud.r-project.org')); BiocManager::install('minfiData', lib='$(P "$W/lib")', ask=FALSE, update=FALSE, version='3.20')"
-"$R" --no-echo --vanilla -e ".libPaths(c('$(P "$W/lib")', .libPaths())); d <- system.file('extdata', package='minfiData'); s <- read.metharray.sheet(d); write.table(data.frame(sample=s\$Sample_Name, type=ifelse(s\$status=='cancer','tumor','normal'), idat_prefix=gsub('[\\\\]','/',s\$Basename)), '$(P "$W/sheet.tsv")', sep='\t', quote=FALSE, row.names=FALSE)" -e "suppressMessages(library(minfi))" 2>&1 | tail -3
-"$R" --no-echo --no-restore --vanilla --file="$(P "$ROOT/src/oncomosaic/rscripts/methylation.R")" --args \
+RE "options(repos=c(CRAN='https://cloud.r-project.org')); BiocManager::install('minfiData', lib='$(P "$W/lib")', ask=FALSE, update=FALSE, version='3.20')"
+RE ".libPaths(c('$(P "$W/lib")', .libPaths())); d <- system.file('extdata', package='minfiData'); s <- read.metharray.sheet(d); write.table(data.frame(sample=s\$Sample_Name, type=ifelse(s\$status=='cancer','tumor','normal'), idat_prefix=gsub('[\\\\]','/',s\$Basename)), '$(P "$W/sheet.tsv")', sep='\t', quote=FALSE, row.names=FALSE)" -e "suppressMessages(library(minfi))" 2>&1 | tail -3
+RF "$(P "$ROOT/src/oncomosaic/rscripts/methylation.R")" \
   "$(P "$W/sheet.tsv")" "$(P "$W/out")" noob 0.01 0.1 true false 42 "$(P "$T/share/infinium")"
 cat "$W/out/summary.txt"
 head -3 "$W/out/beta_values.tsv" | cut -c1-120
