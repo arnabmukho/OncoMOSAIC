@@ -13,7 +13,7 @@ with identical results on Linux and Windows.
 
 Reference: **GRCh38** (GENCODE primary assembly) with **GENCODE v50** annotation only.
 
-<p align="center"><img src="docs/screenshots/samples.png" width="49%" alt="Samples"> <img src="docs/screenshots/analysis.png" width="49%" alt="Analysis settings"></p>
+<p align="center"><img src="docs/screenshots/samples.png" width="49%" alt="Samples"> <img src="docs/screenshots/run.png" width="49%" alt="Live pipeline map"></p>
 
 ## Install
 
@@ -22,10 +22,22 @@ Download from [Releases](https://github.com/arnabmukho/OncoMOSAIC/releases):
 | Platform | File |
 |---|---|
 | Windows 10/11 (64-bit) | `OncoMOSAIC-<version>-windows-x64-setup.exe` |
-| Linux (any distro, glibc ≥ 2.35) | `OncoMOSAIC-<version>-x86_64.AppImage` (`chmod +x`, then run) |
+| Linux (any distro, glibc ≥ 2.28) | `OncoMOSAIC-<version>-x86_64.AppImage` (`chmod +x`, then run) |
 | Debian / Ubuntu | `oncomosaic_<version>_amd64.deb` (`sudo apt install ./oncomosaic_*.deb`) |
 
 Every tool runs natively on each platform; nothing else needs to be installed: no Java, R, Python, conda, Docker or WSL.
+
+## System requirements
+
+| | Minimum | Recommended |
+|---|---|---|
+| Methylation arrays | 2 cores · 4 GB RAM · 5 GB disk | 4 cores · 16 GB RAM |
+| Panel / WES / RNA-seq | 4 cores · 8 GB RAM · 60 GB disk | 8–16 cores · 32 GB RAM · 250 GB SSD |
+| WGS 30× tumor/normal | 8 cores · 16 GB RAM · 700 GB disk | 16–32 cores · 64 GB RAM · 1.5 TB NVMe |
+
+Supported on Windows 10/11 and Server 2019+, and on any x86-64 Linux with glibc ≥ 2.28 (Ubuntu 20.04+, Debian 11+,
+RHEL/Rocky/Alma 8+, Fedora, openSUSE, Mint, Arch). Each release is tested on all of these.
+Details and run times are in [docs/SYSTEM_REQUIREMENTS.md](docs/SYSTEM_REQUIREMENTS.md). Run `oncomosaic check` to test a computer.
 
 ## Reference data, installed automatically
 

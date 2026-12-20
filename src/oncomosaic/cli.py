@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--keep-intermediates", action="store_true")
     run.add_argument("--dry-run", action="store_true", help="print commands without running")
 
+    sub.add_parser("check", help="verify the bundled tools run on this computer")
     val = sub.add_parser("validate", help="check a samplesheet")
     val.add_argument("samplesheet")
 
@@ -40,6 +41,10 @@ def main(argv: list[str] | None = None) -> int:
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    if a.cmd == "check":
+        from .selfcheck import run_checks
+        return run_checks()
 
     if a.cmd == "validate":
         sheet = samplesheet.load(a.samplesheet)

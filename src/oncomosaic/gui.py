@@ -605,6 +605,9 @@ class Main(QMainWindow):
 
 
 def main():
+    selftest = "--selftest" in sys.argv
+    if selftest:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication(sys.argv)
     app.setApplicationName("OncoMOSAIC")
     app.setStyle("Fusion")
@@ -613,6 +616,12 @@ def main():
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     m = Main(); m.show()
+    if selftest:                       # CI check: build every page, paint, exit
+        for i in range(4):
+            m.go(i); app.processEvents()
+        ok = not m.grab().isNull()
+        print("GUI selftest", "OK" if ok else "FAILED")
+        sys.exit(0 if ok else 1)
     sys.exit(app.exec())
 
 

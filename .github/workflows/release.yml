@@ -1,37 +1,48 @@
 name: release
+# Build installers -> test them on many Linux distributions and Windows versions -> publish.
 on:
   push: {tags: ["v*"]}
   workflow_dispatch:
 permissions: {contents: write}
 env:
   GH_TOKEN: ${{ github.token }}
+
 jobs:
-  linux:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 300
+  # ------------------------------------------------------------------ build: Linux (glibc 2.28 base)
+  build-linux:
+    runs-on: ubuntu-latest
+    container: almalinux:8
+    timeout-minutes: 330
     steps:
+      - name: build dependencies
+        run: |
+          dnf install -y dnf-plugins-core epel-release && dnf config-manager --set-enabled powertools
+          dnf install -y git gcc gcc-c++ gcc-gfortran make cmake autoconf automake libtool nasm patch unzip zip xz \
+            bzip2 which file findutils zlib-devel bzip2-devel xz-devel libcurl-devel openssl-devel ncurses-devel \
+            libxml2-devel libpng-devel libjpeg-turbo-devel pcre2-devel libicu-devel readline-devel \
+            python3.12 python3.12-devel python3.12-pip dpkg fuse-libs \
+            libxkbcommon-x11 xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-cursor \
+            mesa-libGL mesa-libEGL fontconfig dbus-libs
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libpcre2-dev libicu-dev libreadline-dev libfuse2 libegl1 libxkbcommon0
-      - run: pip install . pyinstaller==6.11.1 PySide6==6.8.1 pillow pytest
-      - run: pytest -q tests
-      - run: python packaging/app/make_icon.py && pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
+      - run: |
+          python3.12 -m pip install . pyinstaller==6.11.1 PySide6==6.8.1 pillow pytest
+          python3.12 -m pytest -q tests
+          python3.12 packaging/app/make_icon.py
+          python3.12 -m PyInstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools
       - run: bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
-      - name: smoke test packaged app
+      - name: self-check in the build container
         run: |
-          dist/OncoMOSAIC/oncomosaic-cli --version
-          CHECKSUMS=/dev/null bash packaging/tools/smoke.sh dist/OncoMOSAIC/tools
-          cd examples && ../dist/OncoMOSAIC/oncomosaic-cli run samplesheet.csv --dry-run -o /tmp/dry --threads 2 --memory 4 | tail -3
-      - run: bash packaging/app/build_linux_packages.sh "${GITHUB_REF_NAME#v}"
+          dist/OncoMOSAIC/oncomosaic-cli check
+          dist/OncoMOSAIC/OncoMOSAIC --selftest
+      - run: bash packaging/app/build_linux_packages.sh "$(echo "${GITHUB_REF_NAME}" | sed 's/^v//; s/^main$/0.0.0/')"
       - uses: actions/upload-artifact@v4
-        with: {name: linux-packages, path: release/*}
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: gh release upload "$GITHUB_REF_NAME" release/* --clobber
-  windows:
+        with: {name: linux-packages, path: release/*, compression-level: 0}
+
+  # ------------------------------------------------------------------ build: Windows
+  build-windows:
     runs-on: windows-2022
-    timeout-minutes: 300
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,19 +65,81 @@ jobs:
           pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - shell: msys2 {0}
         run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
-      - shell: msys2 {0}
-        run: |
-          dist/OncoMOSAIC/oncomosaic-cli.exe --version
-          CHECKSUMS=/dev/null bash packaging/tools/smoke.sh dist/OncoMOSAIC/tools
       - shell: pwsh
         run: |
+          dist\OncoMOSAIC\oncomosaic-cli.exe check
           $v = "$env:GITHUB_REF_NAME" -replace '^v',''
-          if (-not $v -or $v -eq 'main') { $v = '0.0.0-dev' }
+          if (-not $v -or $v -eq 'main') { $v = '0.0.0' }
           $env:APP_VERSION = $v
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\app\installer.iss
-          Get-ChildItem release
       - uses: actions/upload-artifact@v4
-        with: {name: windows-installer, path: release/*}
-      - if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" release/* --clobber
+        with: {name: windows-installer, path: release/*, compression-level: 0}
+
+  # ------------------------------------------------------------------ test: Linux distributions
+  test-linux:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ "ubuntu:20.04", "ubuntu:22.04", "ubuntu:24.04", "debian:11", "debian:12",
+                 "fedora:41", "rockylinux:8", "rockylinux:9", "almalinux:9",
+                 "opensuse/leap:15.6", "archlinux:latest", "linuxmintd/mint21-amd64" ]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: linux-packages, path: pkg}
+      - name: minimal GUI runtime libraries (normally present on desktop installs)
+        run: |
+          if command -v apt-get >/dev/null; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libgl1 libegl1 libfontconfig1 libxkbcommon0 libdbus-1-3 >/dev/null;
+          elif command -v dnf >/dev/null; then dnf install -y -q mesa-libGL mesa-libEGL fontconfig libxkbcommon dbus-libs >/dev/null;
+          elif command -v zypper >/dev/null; then zypper -n -q install Mesa-libGL1 Mesa-libEGL1 fontconfig libxkbcommon0 libdbus-1-3 >/dev/null;
+          elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --quiet mesa fontconfig libxkbcommon dbus >/dev/null; fi
+      - name: AppImage runs (CLI, tool self-check, GUI)
+        run: |
+          A=$(ls pkg/*.AppImage); chmod +x "$A"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          "$A" cli --version
+          "$A" cli check
+          "$A" --selftest
+          mkdir -p t && cd t && printf 'sample,patient,type,assay,fastq_1,fastq_2,idat_prefix\nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,\nN,P,normal,WES,n1.fq.gz,n2.fq.gz,\nR,P,tumor,RNA,r1.fq.gz,,\n' > s.csv
+          "$A" cli run s.csv --dry-run -o out --threads 2 --memory 4 | tail -2
+      - name: .deb installs and runs (Debian family)
+        if: contains(matrix.image, 'ubuntu') || contains(matrix.image, 'debian') || contains(matrix.image, 'mint')
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./pkg/*.deb >/dev/null
+          oncomosaic --version && oncomosaic check
+
+  # ------------------------------------------------------------------ test: Windows versions
+  test-windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix: {os: [windows-2022, windows-2025]}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: windows-installer, path: pkg}
+      - shell: pwsh
+        run: |
+          $setup = (Get-ChildItem pkg\*.exe)[0].FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/DIR=C:\OncoMOSAIC' -Wait
+          C:\OncoMOSAIC\oncomosaic-cli.exe --version
+          C:\OncoMOSAIC\oncomosaic-cli.exe check
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          C:\OncoMOSAIC\OncoMOSAIC.exe --selftest | Out-Host
+          New-Item -ItemType Directory t | Out-Null; Set-Location t
+          "sample,patient,type,assay,fastq_1,fastq_2,idat_prefix`nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,`nN,P,normal,WES,n1.fq.gz,n2.fq.gz,`n" | Out-File -Encoding utf8 s.csv
+          C:\OncoMOSAIC\oncomosaic-cli.exe run s.csv --dry-run -o out --threads 2 --memory 4
+
+  # ------------------------------------------------------------------ publish
+  publish:
+    needs: [test-linux, test-windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: pkg, merge-multiple: true}
+      - run: |
+          cd pkg && sha256sum * > SHA256SUMS.txt && ls -la
+          gh release upload "$GITHUB_REF_NAME" * --clobber --repo "$GITHUB_REPOSITORY"

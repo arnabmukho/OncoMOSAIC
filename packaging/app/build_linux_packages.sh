@@ -32,7 +32,7 @@ Section: science
 Priority: optional
 Architecture: amd64
 Maintainer: arnabmukho <91456145+arnabmukho@users.noreply.github.com>
-Depends: libc6 (>= 2.35), libgl1, libegl1, libxkbcommon0, libfontconfig1, libdbus-1-3
+Depends: libc6 (>= 2.28), libgl1, libegl1, libxkbcommon0, libfontconfig1, libdbus-1-3
 Installed-Size: $(du -sk "$DB" | cut -f1)
 Homepage: https://github.com/arnabmukho/OncoMOSAIC
 Description: Unified multi-omics cancer analysis

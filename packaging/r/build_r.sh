@@ -16,10 +16,17 @@ if [ $WIN = 1 ]; then
   fi
   R=("$OUT/R/bin/x64/Rscript.exe" --vanilla); REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=both; NCPU=1
 else
-  curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
-  sudo apt-get install -y "$W/r.deb"          # packages are installed at R's native prefix first
-  sudo chown -R "$(id -u):$(id -g)" /opt/R/$R_VER
-  R=(/opt/R/$R_VER/bin/R --no-echo --vanilla); REPO="https://packagemanager.posit.co/cran/__linux__/jammy/$SNAP"; TYPE=source; NCPU=4
+  . /etc/os-release
+  if [ "${ID_LIKE:-$ID}" != "${ID_LIKE#*rhel}" ] || [ "$ID" = almalinux ] || [ "$ID" = rocky ]; then
+    curl -fsSL --retry 5 -o "$W/r.rpm" https://cdn.posit.co/r/rhel-8/pkgs/R-${R_VER}-1-1.x86_64.rpm
+    dnf install -y "$W/r.rpm"; PLAT=rhel8
+  else
+    curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
+    sudo apt-get install -y "$W/r.deb"; PLAT=jammy
+  fi
+  SUDO=$(command -v sudo || true)
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/R/$R_VER
+  R=(/opt/R/$R_VER/bin/R --no-echo --vanilla); REPO="https://packagemanager.posit.co/cran/__linux__/$PLAT/$SNAP"; TYPE=source; NCPU=4
 fi
 "${R[@]}" -e "options(install.packages.compile.from.source='always')
 
@@ -43,7 +50,7 @@ if [ $WIN = 0 ]; then
   done
   sed -i "s|/opt/R/$R_VER/lib/R|\${R_HOME}|g" "$RH/etc/Renviron" "$RH/etc/ldpaths"
   rm -f "$OUT/R/bin/R"; ln -s ../lib/R/bin/R "$OUT/R/bin/R"
-  sudo rm -rf /opt/R/$R_VER                   # prove the bundle does not depend on the build prefix
+  $SUDO rm -rf /opt/R/$R_VER                   # prove the bundle does not depend on the build prefix
 fi
 # Bundle shared libraries R needs that are not part of glibc (Linux AppImage portability)
 if [ $WIN = 0 ]; then

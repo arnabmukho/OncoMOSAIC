@@ -10,6 +10,20 @@ case "$(uname -s)" in MINGW*|MSYS*) WIN=1; EXE=.exe ;; *) WIN=0; EXE= ;; esac
 apply_patch() { local p="$HERE/patches/$2-mingw.patch"; if [ $WIN = 1 ] && [ -f "$p" ]; then (cd "$1" && patch -p1 < "$p"); fi; }
 fetch() { [ -f "$2" ] || curl -fsSL --retry 3 -o "$2" "$1"; }
 
+# Static compression libraries (libdeflate, ISA-L) built from source on Linux so the binaries do not
+# depend on distribution packages; MSYS2 provides the same versions on Windows.
+DEPS="$WORK/deps"
+if [ $WIN = 0 ] && [ ! -f "$DEPS/lib/libisal.a" ]; then
+  fetch https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.22.tar.gz libdeflate.tgz
+  tar xzf libdeflate.tgz && cmake -S libdeflate-1.22 -B libdeflate-build -DCMAKE_BUILD_TYPE=Release \
+    -DLIBDEFLATE_BUILD_SHARED_LIB=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$DEPS" \
+    -DCMAKE_INSTALL_LIBDIR=lib && cmake --build libdeflate-build -j$J && cmake --install libdeflate-build
+  fetch https://github.com/intel/isa-l/archive/refs/tags/v2.31.0.tar.gz isal.tgz
+  tar xzf isal.tgz && (cd isa-l-2.31.0 && ./autogen.sh && ./configure --prefix="$DEPS" --libdir="$DEPS/lib" \
+    --disable-shared --with-pic && make -j$J && make install)
+fi
+if [ $WIN = 0 ]; then export CPPFLAGS="-I$DEPS/include ${CPPFLAGS:-}" LDFLAGS="-L$DEPS/lib ${LDFLAGS:-}"; fi
+
 # htslib / samtools / bcftools (static htslib inside each tool)
 for t in htslib:$HTSLIB samtools:$SAMTOOLS bcftools:$BCFTOOLS; do
   n=${t%%:*}; v=${t##*:}
@@ -36,7 +50,12 @@ fi
 # fastp (needs isa-l + libdeflate from system packages)
 fetch "https://github.com/OpenGene/fastp/archive/refs/tags/v$FASTP.tar.gz" "fastp-$FASTP.tar.gz"
 [ -d "fastp-$FASTP" ] || tar xzf "fastp-$FASTP.tar.gz"
-(cd fastp-$FASTP && make -j$J && cp fastp$EXE "$OUT/bin/")
+if [ $WIN = 0 ]; then
+  (cd fastp-$FASTP && make -j$J INCLUDE_DIRS="$DEPS/include" LIBRARY_DIRS="$DEPS/lib" \
+     LD_FLAGS="-L$DEPS/lib -l:libisal.a -l:libdeflate.a -lpthread -static-libstdc++ -static-libgcc" && cp fastp$EXE "$OUT/bin/")
+else
+  (cd fastp-$FASTP && make -j$J && cp fastp$EXE "$OUT/bin/")
+fi
 
 # hisat2
 fetch "https://github.com/DaehwanKimLab/hisat2/archive/refs/tags/v$HISAT2.tar.gz" "hisat2-$HISAT2.tar.gz"
