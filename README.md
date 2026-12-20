@@ -13,6 +13,8 @@ with identical results on Linux and Windows.
 
 Reference: **GRCh38** (GENCODE primary assembly) with **GENCODE v50** annotation only.
 
+<p align="center"><img src="docs/screenshots/samples.png" width="49%" alt="Samples"> <img src="docs/screenshots/analysis.png" width="49%" alt="Analysis settings"></p>
+
 ## Install
 
 Download from [Releases](https://github.com/arnabmukho/OncoMOSAIC/releases):

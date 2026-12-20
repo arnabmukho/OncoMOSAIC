@@ -1,18 +1,24 @@
-"""OncoMOSAIC desktop application (PySide6). Runs the CLI engine as a subprocess."""
+"""OncoMOSAIC desktop application (PySide6). The analysis engine runs as a separate process."""
 from __future__ import annotations
 
+import csv
 import os
+import re
+import shutil
 import sys
 import tempfile
+from importlib import resources
 from pathlib import Path
 
+import psutil
 import yaml
-from PySide6.QtCore import QProcess, Qt
-from PySide6.QtGui import QFont, QTextCursor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QProcess, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap, QTextCursor
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import __version__, samplesheet
 from .config import load_config
@@ -20,192 +26,440 @@ from .reference import Reference
 
 COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
 
+# Palette: ink sidebar, paper workspace; one colour per omics layer (matches the icon)
+INK, INK2, PAPER, CARD, LINE = "#14213d", "#1d2d50", "#f6f1e7", "#fffdf8", "#e3dccb"
+TEXT, MUTED = "#22252b", "#7a7468"
+DNA, RNA, METH = "#3a9bdc", "#8f63e8", "#e0a526"
+TUMOR, NORMAL, ACCENT = "#e4572e", "#2a9d8f", "#e4572e"
+LAYER = {"WES": DNA, "WGS": DNA, "TARGETED": DNA, "RNA": RNA,
+         "METH450K": METH, "METHEPIC": METH, "METHEPICV2": METH}
+
+QSS = f"""
+* {{ font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif; font-size: 10pt; color: {TEXT}; }}
+QMainWindow, #workspace {{ background: {PAPER}; }}
+#sidebar {{ background: {INK}; }}
+#sidebar QLabel {{ color: #e9e4d8; }}
+#brand {{ font-family: Georgia, "Noto Serif", serif; font-size: 19pt; color: #fffaf0; }}
+#tagline {{ color: #9fb0c8; font-size: 8.5pt; }}
+#nav {{ background: transparent; border: none; text-align: left; padding: 11px 18px; color: #c9d3e3;
+        font-size: 10.5pt; border-left: 3px solid transparent; }}
+#nav:hover {{ background: {INK2}; color: white; }}
+#nav:checked {{ background: {INK2}; color: white; border-left: 3px solid {ACCENT}; font-weight: 600; }}
+#sysinfo {{ color: #8a9bb5; font-size: 8.5pt; }}
+#title {{ font-family: Georgia, "Noto Serif", serif; font-size: 22pt; color: {INK}; }}
+#subtitle {{ color: {MUTED}; font-size: 10pt; }}
+#card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
+#cardtitle {{ font-family: Georgia, "Noto Serif", serif; font-size: 13pt; color: {INK}; }}
+#hint {{ color: {MUTED}; font-size: 8.5pt; }}
+#drop {{ background: #fbf7ee; border: 2px dashed #cbbf9f; border-radius: 14px; }}
+#drop[hover="true"] {{ border-color: {ACCENT}; background: #fff3ec; }}
+#stat {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; }}
+#statnum {{ font-family: Georgia, serif; font-size: 20pt; }}
+QPushButton {{ background: {CARD}; border: 1px solid #d5ccb6; border-radius: 8px; padding: 7px 14px; }}
+QPushButton:hover {{ border-color: {INK}; }}
+QPushButton:disabled {{ color: #b5ad9c; }}
+#primary {{ background: {ACCENT}; color: white; border: none; font-weight: 600; padding: 11px 26px;
+            font-size: 11pt; border-radius: 10px; }}
+#primary:hover {{ background: #cf4a24; }}
+#primary:disabled {{ background: #e9b9a8; }}
+#ghost {{ background: transparent; border: 1px solid #d5ccb6; }}
+QLineEdit, QSpinBox, QComboBox {{ background: white; border: 1px solid #d9d0bc; border-radius: 7px;
+    padding: 6px 8px; selection-background-color: {ACCENT}; }}
+QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
+QComboBox::drop-down {{ border: none; width: 22px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; }}
+QScrollBar::handle:vertical {{ background: #d3c9b3; border-radius: 5px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {INK}; }}
+QTableWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; gridline-color: #efe8d9;
+    selection-background-color: #f3e3d4; selection-color: {TEXT}; }}
+QHeaderView::section {{ background: #f1eadb; border: none; border-bottom: 1px solid {LINE}; padding: 7px;
+    font-weight: 600; color: #5d574b; }}
+#console {{ background: #10172a; color: #cfe3ff; border-radius: 10px; padding: 10px;
+    font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 9pt; }}
+QListWidget#steps {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
+QListWidget#steps::item {{ padding: 5px 4px; }}
+QProgressBar {{ background: #ebe3d2; border: none; border-radius: 5px; height: 10px; text-align: center; color: transparent; }}
+QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {DNA}, stop:0.5 {RNA}, stop:1 {METH});
+    border-radius: 5px; }}
+QScrollArea {{ border: none; background: transparent; }}
+"""
+
 
 def cli_command() -> list[str]:
-    """How to invoke the engine: bundled CLI executable when frozen, else this Python."""
     if getattr(sys, "frozen", False):
-        exe = Path(sys.executable).with_name("oncomosaic-cli" + (".exe" if os.name == "nt" else ""))
-        return [str(exe)]
+        return [str(Path(sys.executable).with_name("oncomosaic-cli" + (".exe" if os.name == "nt" else "")))]
     return [sys.executable, "-m", "oncomosaic.cli"]
 
 
-def browse(parent, edit: QLineEdit, mode="file", filt="All files (*)"):
-    def go():
-        if mode == "dir":
-            p = QFileDialog.getExistingDirectory(parent, "Select folder")
-        else:
-            p, _ = QFileDialog.getOpenFileName(parent, "Select file", "", filt)
-        if p:
-            edit.setText(p)
-    return go
+def label(text, name=None, wrap=False):
+    lb = QLabel(text)
+    if name:
+        lb.setObjectName(name)
+    lb.setWordWrap(wrap)
+    return lb
 
 
-def path_row(parent, edit, mode="file", filt="All files (*)"):
+def card(title=None, accent=None, hint=None):
+    f = QFrame(); f.setObjectName("card")
+    if accent:
+        f.setStyleSheet(f"#card {{ border-left: 5px solid {accent}; }}")
+    v = QVBoxLayout(f); v.setContentsMargins(20, 16, 20, 18); v.setSpacing(10)
+    if title:
+        v.addWidget(label(title, "cardtitle"))
+    if hint:
+        v.addWidget(label(hint, "hint", wrap=True))
+    return f, v
+
+
+def row(lbl, widget, tip=None):
     w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
-    b = QPushButton("Browse…"); b.clicked.connect(browse(parent, edit, mode, filt))
-    h.addWidget(edit); h.addWidget(b)
+    l = QLabel(lbl); l.setMinimumWidth(150)
+    if isinstance(widget, QSpinBox):
+        widget.setButtonSymbols(QSpinBox.NoButtons)
+    if tip:
+        l.setToolTip(tip); widget.setToolTip(tip)
+    h.addWidget(l); h.addWidget(widget, 1)
     return w
+
+
+class Toggle(QCheckBox):
+    """Pill switch with a sliding knob."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def sizeHint(self):
+        return QSize(38 + 14 + self.fontMetrics().horizontalAdvance(self.text()) + 4, 26)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QPainter
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        w, h = 38, 20; y = (self.height() - h) // 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(NORMAL if self.isChecked() else "#d6cdbb"))
+        p.drawRoundedRect(0, y, w, h, h / 2, h / 2)
+        p.setBrush(QColor("white"))
+        x = w - h + 2 if self.isChecked() else 2
+        p.drawEllipse(x, y + 2, h - 4, h - 4)
+        p.setPen(QColor(TEXT if self.isEnabled() else MUTED))
+        p.drawText(w + 10, 0, self.width() - w - 10, self.height(), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+
+
+class DropZone(QFrame):
+    dropped = Signal(list)
+
+    def __init__(self):
+        super().__init__(); self.setObjectName("drop"); self.setAcceptDrops(True)
+        v = QVBoxLayout(self); v.setContentsMargins(20, 22, 20, 22); v.setAlignment(Qt.AlignCenter)
+        t = label("Drop FASTQ files, IDAT folders or a samplesheet here", "cardtitle"); t.setAlignment(Qt.AlignCenter)
+        s = label("Read pairs (_R1/_R2, _1/_2) are matched automatically. IDAT pairs become methylation samples.",
+                  "hint"); s.setAlignment(Qt.AlignCenter)
+        v.addWidget(t); v.addWidget(s)
+
+    def _hover(self, on):
+        self.setProperty("hover", "true" if on else "false"); self.style().unpolish(self); self.style().polish(self)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction(); self._hover(True)
+
+    def dragLeaveEvent(self, e):
+        self._hover(False)
+
+    def dropEvent(self, e):
+        self._hover(False)
+        self.dropped.emit([u.toLocalFile() for u in e.mimeData().urls()])
 
 
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"OncoMOSAIC {__version__} — multi-omics cancer analysis")
-        self.resize(1150, 800)
+        self.setWindowTitle("OncoMOSAIC")
+        self.resize(1280, 820)
         self.cfg = load_config()
         self.proc: QProcess | None = None
-        tabs = QTabWidget(); self.setCentralWidget(tabs)
-        tabs.addTab(self._samples_tab(), "1 · Samples")
-        tabs.addTab(self._options_tab(), "2 · Options")
-        tabs.addTab(self._run_tab(), "3 · Run")
-        self.tabs = tabs
+        self.total_steps = 0
 
-    # ---------------- samples ----------------
-    def _samples_tab(self):
-        w = QWidget(); v = QVBoxLayout(w)
-        top = QHBoxLayout()
-        self.sheet_path = QLineEdit(); self.sheet_path.setPlaceholderText("samplesheet .csv / .tsv")
-        for text, fn in (("Open…", self.open_sheet), ("Save as…", self.save_sheet),
-                         ("Add row", self.add_row), ("Remove row", self.remove_row),
-                         ("Add FASTQ…", self.add_fastq), ("Validate", self.validate)):
-            b = QPushButton(text); b.clicked.connect(fn); top.addWidget(b)
+        root = QWidget(); h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+        self.setCentralWidget(root)
+        h.addWidget(self._sidebar())
+        self.pages = QStackedWidget(); self.pages.setObjectName("workspace")
+        h.addWidget(self.pages, 1)
+        for p in (self._samples_page(), self._analysis_page(), self._run_page(), self._reference_page()):
+            self.pages.addWidget(p)
+        self.go(0)
+
+    # ------------------------------------------------------------------ chrome
+    def _sidebar(self):
+        sb = QFrame(); sb.setObjectName("sidebar"); sb.setFixedWidth(240)
+        v = QVBoxLayout(sb); v.setContentsMargins(0, 26, 0, 18); v.setSpacing(2)
+        top = QHBoxLayout(); top.setContentsMargins(20, 0, 20, 0)
+        icon = resources.files("oncomosaic.data").joinpath("icon.png")
+        if icon.is_file():
+            pic = QLabel(); pic.setPixmap(QPixmap(str(icon)).scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            top.addWidget(pic)
+        top.addWidget(label("OncoMOSAIC", "brand")); top.addStretch()
         v.addLayout(top)
-        v.addWidget(self.sheet_path)
-        self.table = QTableWidget(0, len(COLS)); self.table.setHorizontalHeaderLabels(COLS)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        v.addWidget(self.table)
-        v.addWidget(QLabel("type: tumor / normal · assay: WES, WGS, TARGETED, RNA, METH450K, METHEPIC, METHEPICV2 · "
-                           "tumors pair with the normal of the same patient; idat_prefix = path without _Grn.idat"))
+        tl = label("genome · transcriptome · epigenome", "tagline"); tl.setContentsMargins(22, 4, 0, 26)
+        v.addWidget(tl)
+        self.nav = []
+        for i, (glyph, text) in enumerate([("◧", "Samples"), ("⚙", "Analysis"), ("▶", "Run"), ("⛁", "Reference data")]):
+            b = QPushButton(f"  {glyph}   {text}"); b.setObjectName("nav"); b.setCheckable(True)
+            b.clicked.connect(lambda _=False, i=i: self.go(i))
+            v.addWidget(b); self.nav.append(b)
+        v.addStretch()
+        mem = psutil.virtual_memory().total / 2**30
+        cores = psutil.cpu_count(logical=False) or os.cpu_count()
+        info = label(f"This computer\n{cores} cores · {mem:.0f} GB RAM\n"
+                     f"{shutil.disk_usage(Path.home()).free / 2**30:.0f} GB free disk\n\nversion {__version__}",
+                     "sysinfo")
+        info.setContentsMargins(22, 0, 0, 0)
+        v.addWidget(info)
+        return sb
+
+    def go(self, i):
+        self.pages.setCurrentIndex(i)
+        for j, b in enumerate(self.nav):
+            b.setChecked(i == j)
+
+    def page(self, title, subtitle):
+        outer = QWidget(); ov = QVBoxLayout(outer); ov.setContentsMargins(0, 0, 0, 0)
+        sc = QScrollArea(); sc.setWidgetResizable(True); ov.addWidget(sc)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget(); body.setObjectName("workspace"); sc.setWidget(body)
+        v = QVBoxLayout(body); v.setContentsMargins(40, 32, 40, 32); v.setSpacing(18)
+        v.addWidget(label(title, "title")); v.addWidget(label(subtitle, "subtitle", wrap=True))
+        return outer, v
+
+    # ------------------------------------------------------------------ samples
+    def _samples_page(self):
+        w, v = self.page("Samples", "List each library once. Tumors are paired with the normal from the same "
+                                    "patient automatically, and a tumor without a normal is analysed tumor-only.")
+        dz = DropZone(); dz.dropped.connect(self.add_paths); v.addWidget(dz)
+
+        stats = QHBoxLayout(); self.stat = {}
+        for key, name, col in (("DNA", "DNA libraries", DNA), ("RNA", "RNA libraries", RNA),
+                               ("METH", "Methylation arrays", METH), ("PAIRS", "Tumor/normal pairs", TUMOR)):
+            f = QFrame(); f.setObjectName("stat"); f.setStyleSheet(f"#stat {{ border-top: 4px solid {col}; }}")
+            fv = QVBoxLayout(f); fv.setContentsMargins(16, 10, 16, 12)
+            n = label("0", "statnum"); n.setStyleSheet(f"color: {col};")
+            fv.addWidget(n); fv.addWidget(label(name, "hint"))
+            stats.addWidget(f); self.stat[key] = n
+        v.addLayout(stats)
+
+        bar = QHBoxLayout()
+        for text, fn in (("Open samplesheet…", self.open_sheet), ("Add files…", self.add_files),
+                         ("Add row", lambda: self.add_row()), ("Remove selected", self.remove_row)):
+            b = QPushButton(text); b.setObjectName("ghost"); b.clicked.connect(fn); bar.addWidget(b)
+        bar.addStretch()
+        b = QPushButton("Save as…"); b.clicked.connect(self.save_sheet); bar.addWidget(b)
+        b = QPushButton("Check samplesheet"); b.clicked.connect(self.validate); bar.addWidget(b)
+        v.addLayout(bar)
+
+        self.table = QTableWidget(0, len(COLS)); self.table.setHorizontalHeaderLabels(
+            ["Sample", "Patient", "Type", "Assay", "FASTQ R1", "FASTQ R2", "IDAT prefix"])
+        hh = self.table.horizontalHeader()
+        for c in range(4):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        for c in range(4, 7):
+            hh.setSectionResizeMode(c, QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setMinimumHeight(260)
+        self.table.itemChanged.connect(self._restyle)
+        v.addWidget(self.table, 1)
+        self.sheet_path = QLineEdit(); self.sheet_path.setPlaceholderText("Not saved yet: a copy is written to the output folder at run time")
+        v.addWidget(row("Samplesheet file", self.sheet_path))
         return w
 
+    def _restyle(self, *_):
+        self.table.blockSignals(True)
+        dna = rna = meth = 0
+        tumors, normals = set(), set()
+        for r in range(self.table.rowCount()):
+            t = self.table.item(r, 2); a = self.table.item(r, 3); p = self.table.item(r, 1)
+            typ = (t.text() if t else "").strip().lower(); assay = (a.text() if a else "").strip().upper()
+            if t:
+                t.setForeground(QColor(TUMOR if typ == "tumor" else NORMAL if typ == "normal" else MUTED))
+                t.setFont(QFont(t.font().family(), -1, QFont.DemiBold))
+            if a:
+                a.setForeground(QColor(LAYER.get(assay, MUTED))); a.setFont(QFont(a.font().family(), -1, QFont.DemiBold))
+            dna += assay in ("WES", "WGS", "TARGETED"); rna += assay == "RNA"; meth += assay.startswith("METH")
+            key = ((p.text() if p else ""), assay)
+            if assay in ("WES", "WGS", "TARGETED"):
+                (tumors if typ == "tumor" else normals).add(key)
+        self.stat["DNA"].setText(str(dna)); self.stat["RNA"].setText(str(rna))
+        self.stat["METH"].setText(str(meth)); self.stat["PAIRS"].setText(str(len(tumors & normals)))
+        self.table.blockSignals(False)
+
     def add_row(self, values=None):
+        self.table.blockSignals(True)
         r = self.table.rowCount(); self.table.insertRow(r)
         for c, val in enumerate(values or ["", "", "tumor", "WES", "", "", ""]):
             self.table.setItem(r, c, QTableWidgetItem(str(val)))
+        self.table.blockSignals(False)
+        self._restyle()
 
     def remove_row(self):
         for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
             self.table.removeRow(r)
+        self._restyle()
 
-    def add_fastq(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Select FASTQ files", "", "FASTQ (*.fastq.gz *.fq.gz *.fastq *.fq)")
-        groups: dict[str, list[str]] = {}
-        for f in sorted(files):
-            n = Path(f).name
-            for tag in ("_R1", "_R2", "_1.", "_2."):
-                if tag in n:
-                    key = n.split(tag)[0]; break
+    def add_files(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Select FASTQ or IDAT files", "",
+                                                "Sequencing / array files (*.fastq.gz *.fq.gz *.fastq *.fq *.idat *.idat.gz)")
+        self.add_paths(files)
+
+    def add_paths(self, paths):
+        files = []
+        for p in paths:
+            pp = Path(p)
+            if pp.is_dir():
+                files += [str(x) for x in sorted(pp.rglob("*")) if x.is_file()]
+            elif pp.suffix.lower() in (".csv", ".tsv", ".txt") and len(paths) == 1:
+                return self.load_sheet(str(pp))
             else:
-                key = n.split(".")[0]
+                files.append(str(pp))
+        fq = sorted(f for f in files if re.search(r"\.(fastq|fq)(\.gz)?$", f, re.I))
+        idat = sorted({re.sub(r"_(Grn|Red)\.idat(\.gz)?$", "", f, flags=re.I) for f in files
+                       if re.search(r"_(Grn|Red)\.idat(\.gz)?$", f, re.I)})
+        groups: dict[str, list[str]] = {}
+        for f in fq:
+            name = Path(f).name
+            key = re.split(r"(_R?[12])(_\d+)?\.(fastq|fq)", name, flags=re.I)[0]
             groups.setdefault(key, []).append(f)
         for key, fs in groups.items():
-            self.add_row([key, key.split("_")[0], "tumor", "WES", fs[0], fs[1] if len(fs) > 1 else "", ""])
+            typ = "normal" if re.search(r"(normal|_N\b|_N_|BL|germline|blood)", key, re.I) else "tumor"
+            assay = "RNA" if re.search(r"rna|transcript", key, re.I) else "WES"
+            self.add_row([key, re.split(r"[_-]", key)[0], typ, assay, fs[0], fs[1] if len(fs) > 1 else "", ""])
+        for pre in idat:
+            n = Path(pre).name
+            self.add_row([n, n.split("_")[0], "tumor", "METHEPIC", "", "", pre])
 
     def open_sheet(self):
         p, _ = QFileDialog.getOpenFileName(self, "Open samplesheet", "", "Samplesheet (*.csv *.tsv *.txt)")
-        if not p:
-            return
-        import csv
-        self.sheet_path.setText(p)
-        self.table.setRowCount(0)
+        if p:
+            self.load_sheet(p)
+
+    def load_sheet(self, p):
+        self.sheet_path.setText(p); self.table.setRowCount(0)
         delim = "\t" if p.lower().endswith((".tsv", ".txt")) else ","
         with open(p, newline="", encoding="utf-8-sig") as fh:
-            for row in csv.DictReader(fh, delimiter=delim):
-                row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
-                self.add_row([row.get(c, "") for c in COLS])
+            for r in csv.DictReader(fh, delimiter=delim):
+                r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
+                self.add_row([r.get(c, "") for c in COLS])
 
-    def write_sheet(self, path: str):
-        import csv
+    def write_sheet(self, path):
         with open(path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh, lineterminator="\n"); w.writerow(COLS)
             for r in range(self.table.rowCount()):
-                w.writerow([(self.table.item(r, c).text() if self.table.item(r, c) else "").strip()
-                            for c in range(len(COLS))])
+                w.writerow([(self.table.item(r, c).text() if self.table.item(r, c) else "").strip() for c in range(len(COLS))])
 
     def save_sheet(self):
         p, _ = QFileDialog.getSaveFileName(self, "Save samplesheet", "samplesheet.csv", "CSV (*.csv)")
         if p:
             self.write_sheet(p); self.sheet_path.setText(p)
 
-    def current_sheet(self) -> str:
-        p = self.sheet_path.text().strip()
-        if not p:
-            p = str(Path(tempfile.gettempdir()) / "oncomosaic_samplesheet.csv")
-            self.sheet_path.setText(p)
+    def current_sheet(self):
+        p = self.sheet_path.text().strip() or str(Path(tempfile.gettempdir()) / "oncomosaic_samplesheet.csv")
         self.write_sheet(p)
         return p
 
-    def validate(self) -> bool:
+    def validate(self, quiet=False):
         try:
             s = samplesheet.load(self.current_sheet())
         except Exception as e:
-            QMessageBox.warning(self, "Samplesheet problems", str(e)); return False
-        pairs = s.tumor_normal_pairs()
-        QMessageBox.information(self, "Samplesheet OK",
-            f"{len(s.samples)} samples\n{sum(1 for _, n in pairs if n)} tumor/normal pairs, "
-            f"{sum(1 for _, n in pairs if not n)} tumor-only")
+            QMessageBox.warning(self, "Please fix the samplesheet", str(e)); self.go(0); return False
+        if not quiet:
+            pairs = s.tumor_normal_pairs()
+            QMessageBox.information(self, "Samplesheet looks good",
+                f"{len(s.samples)} samples · {sum(1 for _, n in pairs if n)} tumor/normal pairs · "
+                f"{sum(1 for _, n in pairs if not n)} tumor-only")
         return True
 
-    # ---------------- options ----------------
-    def _options_tab(self):
+    # ------------------------------------------------------------------ analysis
+    def _analysis_page(self):
         c = self.cfg
-        w = QWidget(); outer = QHBoxLayout(w)
-        left, right = QVBoxLayout(), QVBoxLayout(); outer.addLayout(left); outer.addLayout(right)
+        w, v = self.page("Analysis", "The defaults follow community best practice. Change only what your "
+                                     "study design needs. Every setting is saved with the results.")
+        grid = QGridLayout(); grid.setSpacing(18); v.addLayout(grid)
 
-        g = QGroupBox("General"); f = QFormLayout(g)
+        f, l = card("General", INK)
         self.outdir = QLineEdit(str(Path.home() / "OncoMOSAIC_results"))
-        f.addRow("Output folder", path_row(self, self.outdir, "dir"))
-        self.refdir = QLineEdit(str(Reference(c).root))
-        f.addRow("Reference folder", path_row(self, self.refdir, "dir"))
+        l.addWidget(row("Results folder", self._with_browse(self.outdir, True)))
         self.threads = QSpinBox(); self.threads.setRange(1, 256); self.threads.setValue(c["threads"])
         self.memory = QSpinBox(); self.memory.setRange(2, 2048); self.memory.setValue(c["max_memory_gb"]); self.memory.setSuffix(" GB")
-        f.addRow("Threads", self.threads); f.addRow("Max memory", self.memory)
-        self.keep = QCheckBox("Keep intermediate files (uses more disk)")
-        f.addRow(self.keep)
-        left.addWidget(g)
+        l.addWidget(row("CPU threads", self.threads)); l.addWidget(row("Memory limit", self.memory))
+        self.keep = Toggle("Keep intermediate files"); l.addWidget(self.keep)
+        l.addWidget(label("Intermediates are deleted as soon as they are used, which keeps disk use low.", "hint", True))
+        grid.addWidget(f, 0, 0)
 
-        g = QGroupBox("DNA: WES / WGS / targeted"); f = QFormLayout(g)
-        self.germline = QCheckBox("Germline"); self.germline.setChecked(True)
-        self.somatic = QCheckBox("Somatic"); self.somatic.setChecked(True)
-        hb = QWidget(); hh = QHBoxLayout(hb); hh.setContentsMargins(0, 0, 0, 0); hh.addWidget(self.germline); hh.addWidget(self.somatic)
-        f.addRow("Variant calling", hb)
-        self.bed = QLineEdit(); self.bed.setPlaceholderText("optional: capture / panel BED")
-        f.addRow("Target BED", path_row(self, self.bed, "file", "BED (*.bed *.bed.gz *.txt)"))
-        self.padding = QSpinBox(); self.padding.setRange(0, 5000); self.padding.setValue(c["interval_padding"])
-        f.addRow("Interval padding (bp)", self.padding)
-        self.bqsr = QCheckBox("Base quality recalibration (BQSR)"); self.bqsr.setChecked(c["dna"]["bqsr"]); f.addRow(self.bqsr)
-        self.m2 = QCheckBox("Mutect2"); self.m2.setChecked(True)
-        self.vs = QCheckBox("VarScan2"); self.vs.setChecked(True)
-        hb = QWidget(); hh = QHBoxLayout(hb); hh.setContentsMargins(0, 0, 0, 0); hh.addWidget(self.m2); hh.addWidget(self.vs)
-        f.addRow("Somatic callers", hb)
-        self.tonly = QCheckBox("Allow tumor-only somatic calling"); self.tonly.setChecked(True); f.addRow(self.tonly)
-        self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); f.addRow("Min VAF (VarScan2)", self.minvaf)
-        self.gfilter = QComboBox(); self.gfilter.addItems(["hard", "vqsr"]); f.addRow("Germline filter", self.gfilter)
-        self.annot = QCheckBox("Annotate variants (GENCODE consequences, ClinVar, gnomAD AF)"); self.annot.setChecked(True); f.addRow(self.annot)
-        self.online = QCheckBox("Online enrichment via MyVariant.info (rsID, CADD, COSMIC)"); f.addRow(self.online)
-        left.addWidget(g); left.addStretch()
+        f, l = card("Genome: WES · WGS · panels", DNA)
+        sw = QWidget(); sh = QHBoxLayout(sw); sh.setContentsMargins(0, 0, 0, 0)
+        self.germline = Toggle("Germline"); self.germline.setChecked(True)
+        self.somatic = Toggle("Somatic"); self.somatic.setChecked(True)
+        sh.addWidget(self.germline); sh.addWidget(self.somatic); sh.addStretch()
+        l.addWidget(row("Variant calling", sw))
+        self.bed = QLineEdit(); self.bed.setPlaceholderText("optional: capture kit or panel BED")
+        l.addWidget(row("Target regions", self._with_browse(self.bed)))
+        self.padding = QSpinBox(); self.padding.setRange(0, 5000); self.padding.setValue(c["interval_padding"]); self.padding.setSuffix(" bp")
+        l.addWidget(row("Padding", self.padding))
+        cw = QWidget(); ch = QHBoxLayout(cw); ch.setContentsMargins(0, 0, 0, 0)
+        self.m2 = Toggle("Mutect2"); self.m2.setChecked(True); self.vs = Toggle("VarScan2"); self.vs.setChecked(True)
+        ch.addWidget(self.m2); ch.addWidget(self.vs); ch.addStretch()
+        l.addWidget(row("Somatic callers", cw))
+        self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); l.addWidget(row("Minimum VAF", self.minvaf))
+        self.gfilter = QComboBox(); self.gfilter.addItems(["hard", "vqsr"]); l.addWidget(row("Germline filtering", self.gfilter))
+        self.bqsr = Toggle("Base quality recalibration"); self.bqsr.setChecked(c["dna"]["bqsr"]); l.addWidget(self.bqsr)
+        self.tonly = Toggle("Allow tumor-only calling"); self.tonly.setChecked(True); l.addWidget(self.tonly)
+        self.annot = Toggle("Annotate variants (GENCODE, ClinVar, gnomAD)"); self.annot.setChecked(True); l.addWidget(self.annot)
+        self.online = Toggle("Add rsID, CADD and COSMIC from MyVariant.info (online)"); l.addWidget(self.online)
+        grid.addWidget(f, 0, 1, 2, 1)
 
-        g = QGroupBox("Preprocessing (fastp)"); f = QFormLayout(g)
+        f, l = card("Transcriptome: RNA-seq", RNA)
+        self.strand = QComboBox(); self.strand.addItems(["auto", "unstranded", "forward", "reverse"])
+        l.addWidget(row("Library strandedness", self.strand))
+        self.mapq = QSpinBox(); self.mapq.setRange(0, 60); self.mapq.setValue(c["rna"]["min_mapq"])
+        l.addWidget(row("Minimum MAPQ", self.mapq))
+        l.addWidget(label("Outputs: raw counts, TPM and FPKM per gene (GENCODE v50).", "hint", True))
+        grid.addWidget(f, 1, 0)
+
+        f, l = card("Epigenome: 450K · EPIC · EPICv2", METH)
+        self.norm = QComboBox(); self.norm.addItems(["noob", "funnorm", "quantile", "swan"]); l.addWidget(row("Normalisation", self.norm))
+        self.detp = QLineEdit(str(c["methylation"]["detection_p"])); l.addWidget(row("Detection P", self.detp))
+        self.mask = Toggle("Mask SNP and cross-reactive probes"); self.mask.setChecked(True); l.addWidget(self.mask)
+        self.dropxy = Toggle("Remove chrX / chrY probes"); l.addWidget(self.dropxy)
+        grid.addWidget(f, 2, 0)
+
+        f, l = card("Read preprocessing", "#9c8f74")
         self.minq = QSpinBox(); self.minq.setRange(0, 40); self.minq.setValue(c["qc"]["fastp"]["qualified_quality_phred"])
         self.minlen = QSpinBox(); self.minlen.setRange(10, 300); self.minlen.setValue(c["qc"]["fastp"]["length_required"])
-        f.addRow("Min base quality", self.minq); f.addRow("Min read length", self.minlen)
-        right.addWidget(g)
-
-        g = QGroupBox("RNA-seq"); f = QFormLayout(g)
-        self.strand = QComboBox(); self.strand.addItems(["auto", "unstranded", "forward", "reverse"]); f.addRow("Strandedness", self.strand)
-        self.mapq = QSpinBox(); self.mapq.setRange(0, 60); self.mapq.setValue(c["rna"]["min_mapq"]); f.addRow("Min MAPQ for counting", self.mapq)
-        right.addWidget(g)
-
-        g = QGroupBox("Methylation arrays (450K / EPIC / EPICv2)"); f = QFormLayout(g)
-        self.norm = QComboBox(); self.norm.addItems(["noob", "funnorm", "quantile", "swan"]); f.addRow("Normalisation", self.norm)
-        self.detp = QLineEdit(str(c["methylation"]["detection_p"])); f.addRow("Detection P", self.detp)
-        self.mask = QCheckBox("Mask SNP / cross-reactive probes (GRCh38)"); self.mask.setChecked(True); f.addRow(self.mask)
-        self.dropxy = QCheckBox("Drop chrX / chrY probes"); f.addRow(self.dropxy)
-        right.addWidget(g); right.addStretch()
+        l.addWidget(row("Base quality ≥", self.minq)); l.addWidget(row("Read length ≥", self.minlen))
+        grid.addWidget(f, 2, 1)
+        v.addStretch()
         return w
 
-    def user_config(self) -> dict:
-        callers = [n for n, b in (("mutect2", self.m2), ("varscan2", self.vs)) if b.isChecked()]
+    def _with_browse(self, edit, folder=False):
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
+        b = QPushButton("Browse"); b.setObjectName("ghost")
+
+        def pick():
+            p = QFileDialog.getExistingDirectory(self, "Choose folder") if folder else \
+                QFileDialog.getOpenFileName(self, "Choose file", "", "BED (*.bed *.bed.gz *.txt);;All files (*)")[0]
+            if p:
+                edit.setText(p)
+        b.clicked.connect(pick); h.addWidget(edit, 1); h.addWidget(b)
+        return w
+
+    def user_config(self):
         return {
             "mode": [m for m, b in (("germline", self.germline), ("somatic", self.somatic)) if b.isChecked()],
             "threads": self.threads.value(), "max_memory_gb": self.memory.value(),
@@ -213,92 +467,129 @@ class Main(QMainWindow):
             "targets_bed": self.bed.text().strip() or None, "interval_padding": self.padding.value(),
             "qc": {"fastp": {"qualified_quality_phred": self.minq.value(), "length_required": self.minlen.value()}},
             "dna": {"bqsr": self.bqsr.isChecked(), "germline": {"filter": self.gfilter.currentText()},
-                    "somatic": {"callers": callers, "tumor_only_allowed": self.tonly.isChecked(),
-                                "min_vaf": float(self.minvaf.text())}},
+                    "somatic": {"callers": [n for n, b in (("mutect2", self.m2), ("varscan2", self.vs)) if b.isChecked()],
+                                "tumor_only_allowed": self.tonly.isChecked(), "min_vaf": float(self.minvaf.text())}},
             "annotation": {"enabled": self.annot.isChecked(), "online": self.online.isChecked()},
             "rna": {"strandedness": self.strand.currentText(), "min_mapq": self.mapq.value()},
             "methylation": {"normalization": self.norm.currentText(), "detection_p": float(self.detp.text()),
                             "mask_probes": self.mask.isChecked(), "drop_xy_probes": self.dropxy.isChecked()},
         }
 
-    # ---------------- run ----------------
-    def _run_tab(self):
-        w = QWidget(); v = QVBoxLayout(w)
-        h = QHBoxLayout()
-        self.run_btn = QPushButton("▶ Run analysis"); self.run_btn.clicked.connect(self.start)
+    # ------------------------------------------------------------------ run
+    def _run_page(self):
+        w, v = self.page("Run", "If you stop a run or it is interrupted, starting it again skips every "
+                                "completed step.")
+        top = QHBoxLayout()
+        self.run_btn = QPushButton("Start analysis"); self.run_btn.setObjectName("primary"); self.run_btn.clicked.connect(self.start)
         self.dry_btn = QPushButton("Preview commands"); self.dry_btn.clicked.connect(lambda: self.start(dry=True))
-        self.ref_btn = QPushButton("Install reference data"); self.ref_btn.clicked.connect(self.install_ref)
-        self.stop_btn = QPushButton("■ Stop"); self.stop_btn.setEnabled(False); self.stop_btn.clicked.connect(self.stop)
-        for b in (self.run_btn, self.dry_btn, self.ref_btn, self.stop_btn):
-            h.addWidget(b)
-        v.addLayout(h)
-        v.addWidget(QLabel("Runs resume automatically from the last completed step if stopped or interrupted."))
-        self.log = QPlainTextEdit(); self.log.setReadOnly(True)
-        self.log.setFont(QFont("Consolas" if os.name == "nt" else "Monospace", 9))
-        v.addWidget(self.log)
+        self.stop_btn = QPushButton("Stop"); self.stop_btn.setEnabled(False); self.stop_btn.clicked.connect(self.stop)
+        top.addWidget(self.run_btn); top.addWidget(self.dry_btn); top.addWidget(self.stop_btn); top.addStretch()
+        self.status = label("Ready.", "subtitle"); top.addWidget(self.status)
+        v.addLayout(top)
+        self.progress = QProgressBar(); self.progress.setFixedHeight(10); v.addWidget(self.progress)
+        split = QHBoxLayout(); split.setSpacing(16)
+        self.steps = QListWidget(); self.steps.setObjectName("steps"); self.steps.setFixedWidth(330)
+        self.log = QPlainTextEdit(); self.log.setObjectName("console"); self.log.setReadOnly(True)
+        self.log.setMinimumHeight(430)
+        split.addWidget(self.steps); split.addWidget(self.log, 1)
+        v.addLayout(split, 1)
         return w
 
-    def _launch(self, args: list[str]):
+    def _launch(self, args, page=2):
         if self.proc:
             return
-        self.log.clear()
-        self.proc = QProcess(self)
-        self.proc.setProcessChannelMode(QProcess.MergedChannels)
-        self.proc.readyReadStandardOutput.connect(self._read)
-        self.proc.finished.connect(self._done)
+        self.log.clear(); self.steps.clear(); self.progress.setValue(0); self.total_steps = 0
+        self.proc = QProcess(self); self.proc.setProcessChannelMode(QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._read); self.proc.finished.connect(self._done)
         cmd = cli_command() + args
-        self.log.appendPlainText("$ " + " ".join(cmd))
         self.proc.start(cmd[0], cmd[1:])
+        self.status.setText("Running…")
         self.stop_btn.setEnabled(True)
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(False)
-        self.tabs.setCurrentIndex(2)
+        self.go(page)
 
     def start(self, dry=False):
-        if not self.validate_silent():
+        if not self.validate(quiet=True):
             return
         out = Path(self.outdir.text()); out.mkdir(parents=True, exist_ok=True)
-        cfgfile = out / "gui_config.yaml"
+        cfgfile = out / "analysis_settings.yaml"
         cfgfile.write_text(yaml.safe_dump(self.user_config(), sort_keys=False))
-        args = ["run", self.current_sheet(), "-o", str(out), "-c", str(cfgfile), "--reference", self.refdir.text()]
-        if dry:
-            args.append("--dry-run")
-        self._launch(args)
-
-    def validate_silent(self) -> bool:
-        try:
-            samplesheet.load(self.current_sheet())
-            return True
-        except Exception as e:
-            QMessageBox.warning(self, "Samplesheet problems", str(e))
-            self.tabs.setCurrentIndex(0)
-            return False
-
-    def install_ref(self):
-        self._launch(["reference", "--dir", self.refdir.text()])
+        sheet = out / "samplesheet.csv"; self.write_sheet(str(sheet))
+        if not self.sheet_path.text().strip():
+            self.sheet_path.setText(str(sheet))
+        args = ["run", self.sheet_path.text(), "-o", str(out), "-c", str(cfgfile), "--reference", self.refdir.text()]
+        self._launch(args + (["--dry-run"] if dry else []))
 
     def stop(self):
         if self.proc:
             self.proc.kill()
 
+    def _step(self, text, colour, glyph):
+        it = QListWidgetItem(f"{glyph}  {text}"); it.setForeground(QColor(colour)); self.steps.addItem(it)
+        self.steps.scrollToBottom()
+
     def _read(self):
-        self.log.moveCursor(QTextCursor.End)
-        self.log.insertPlainText(bytes(self.proc.readAllStandardOutput()).decode(errors="replace"))
-        self.log.moveCursor(QTextCursor.End)
+        chunk = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
+        self.log.moveCursor(QTextCursor.End); self.log.insertPlainText(chunk); self.log.moveCursor(QTextCursor.End)
+        for line in chunk.splitlines():
+            m = re.search(r"INFO (run|skip \(done\)) (\S+)", line)
+            if m:
+                done = m.group(1) != "run"
+                self._step(m.group(2).replace("_", " "), MUTED if done else INK, "✓" if done else "●")
+                self.total_steps += 1
+                self.progress.setValue(min(99, self.progress.value() + max(1, 100 // max(10, self.total_steps + 8))))
+            elif "installing reference pack" in line or "known sites ready" in line:
+                self._step(line.split("INFO", 1)[-1].strip(), METH, "⛁")
 
     def _done(self, code, _status):
-        self.log.appendPlainText(f"\n=== finished with exit code {code} ===")
-        self.proc = None
-        self.stop_btn.setEnabled(False)
+        ok = code == 0
+        self.progress.setValue(100 if ok else self.progress.value())
+        self.status.setText("Finished. Results are in the results folder." if ok else f"Stopped (exit code {code}). See the log.")
+        self._step("finished" if ok else "stopped", NORMAL if ok else TUMOR, "★" if ok else "✕")
+        self.proc = None; self.stop_btn.setEnabled(False)
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(True)
+
+    # ------------------------------------------------------------------ reference
+    def _reference_page(self):
+        w, v = self.page("Reference data", "GRCh38 with GENCODE v50. Only the packs your samples need are "
+                                           "downloaded, once, and every file is checked against a checksum. "
+                                           "Panel and exome runs with a BED file fetch only their target regions.")
+        f, l = card("Location", INK)
+        self.refdir = QLineEdit(str(Reference(self.cfg).root))
+        l.addWidget(row("Reference folder", self._with_browse(self.refdir, True)))
+        v.addWidget(f)
+        packs = [("core", "Genome FASTA and GENCODE annotation", "~1 GB", "DNA · RNA", DNA),
+                 ("bwa", "BWA-MEM alignment index", "~5 GB", "DNA", DNA),
+                 ("hisat2", "HISAT2 spliced-alignment index", "~4 GB", "RNA", RNA),
+                 ("knownsites", "dbSNP, Mills, gnomAD AF, panel of normals, ClinVar", "~5 GB", "WGS (BED runs fetch only regions)", DNA)]
+        self.pack_boxes = {}
+        grid = QGridLayout(); grid.setSpacing(14); v.addLayout(grid)
+        for i, (key, desc, size, used, col) in enumerate(packs):
+            nice = {"core": "Genome & annotation", "bwa": "DNA alignment index", "hisat2": "RNA alignment index",
+                    "knownsites": "Variant databases"}[key]
+            f, l = card(nice, col, f"{desc}\n{size} · needed for {used}")
+            cb = Toggle("Install"); cb.setChecked(key != "knownsites"); l.addWidget(cb)
+            self.pack_boxes[key] = cb
+            grid.addWidget(f, i // 2, i % 2)
+        bar = QHBoxLayout()
+        self.ref_btn = QPushButton("Download selected packs"); self.ref_btn.setObjectName("primary")
+        self.ref_btn.clicked.connect(self.install_ref); bar.addWidget(self.ref_btn); bar.addStretch()
+        v.addLayout(bar); v.addStretch()
+        return w
+
+    def install_ref(self):
+        packs = [k for k, b in self.pack_boxes.items() if b.isChecked()]
+        if packs:
+            self._launch(["reference", "--dir", self.refdir.text(), "--packs", ",".join(packs)])
 
 
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OncoMOSAIC")
-    from PySide6.QtGui import QIcon
-    from importlib import resources
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
     icon = resources.files("oncomosaic.data").joinpath("icon.png")
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
