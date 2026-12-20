@@ -8,7 +8,7 @@ from oncomosaic.reference import Reference, _padded_regions
 def test_packs_selection(tmp_path):
     ref = Reference(load_config(), tmp_path)
     assert ref.packs_for({"WES"}, whole_genome_known_sites=False) == ["core", "bwa"]
-    assert ref.packs_for({"WGS", "RNA"}, True) == ["core", "bwa", "knownsites", "hisat2"]
+    assert ref.packs_for({"WGS", "RNA"}, True) == ["core", "hisat2", "bwa", "knownsites"]
     assert ref.packs_for({"METH450K"}, True) == []
 
 

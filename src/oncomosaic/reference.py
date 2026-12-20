@@ -60,7 +60,7 @@ class Reference:
 
     def packs_for(self, assays: set[str], whole_genome_known_sites: bool) -> list[str]:
         packs: list[str] = []
-        for a in assays:
+        for a in sorted(assays):
             key = "DNA" if a in {"WES", "WGS", "TARGETED"} else ("RNA" if a == "RNA" else None)
             for p in self.cfg["packs"].get(key, []) if key else []:
                 if p == "knownsites" and not whole_genome_known_sites:
