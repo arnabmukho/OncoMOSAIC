@@ -24,7 +24,7 @@ from . import __version__, samplesheet
 from .config import load_config
 from .reference import Reference
 from .gui_graph import PipelineGraph
-from .gui_widgets import Legend, StatTile
+from .gui_widgets import AuroraSidebar, GlowCard, Legend, StatTile
 
 COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
 
@@ -39,14 +39,14 @@ LAYER = {"WES": DNA, "WGS": DNA, "TARGETED": DNA, "RNA": RNA,
 QSS = f"""
 * {{ font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif; font-size: 10pt; color: {TEXT}; }}
 QMainWindow, #workspace {{ background: {PAPER}; }}
-#sidebar {{ background: {INK}; }}
+#sidebar {{ background: transparent; }}
 #sidebar QLabel {{ color: #e9e4d8; }}
 #brand {{ font-family: Georgia, "Noto Serif", serif; font-size: 19pt; color: #fffaf0; }}
 #tagline {{ color: #9fb0c8; font-size: 8.5pt; }}
 #nav {{ background: transparent; border: none; text-align: left; padding: 11px 18px; color: #c9d3e3;
         font-size: 10.5pt; border-left: 3px solid transparent; }}
-#nav:hover {{ background: {INK2}; color: white; }}
-#nav:checked {{ background: {INK2}; color: white; border-left: 3px solid {ACCENT}; font-weight: 600; }}
+#nav:hover {{ background: rgba(255,255,255,0.07); color: white; }}
+#nav:checked {{ background: rgba(255,255,255,0.12); color: white; border-left: 3px solid #f2b632; font-weight: 600; }}
 #sysinfo {{ color: #8a9bb5; font-size: 8.5pt; }}
 #title {{ font-family: Georgia, "Noto Serif", serif; font-size: 22pt; color: {INK}; }}
 #subtitle {{ color: {MUTED}; font-size: 10pt; }}
@@ -103,10 +103,8 @@ def label(text, name=None, wrap=False):
 
 
 def card(title=None, accent=None, hint=None):
-    f = QFrame(); f.setObjectName("card")
-    if accent:
-        f.setStyleSheet(f"#card {{ border-left: 5px solid {accent}; }}")
-    v = QVBoxLayout(f); v.setContentsMargins(20, 16, 20, 18); v.setSpacing(10)
+    f = GlowCard(accent or NORMAL)
+    v = QVBoxLayout(f); v.setContentsMargins(26, 20, 26, 22); v.setSpacing(10)
     if title:
         v.addWidget(label(title, "cardtitle"))
     if hint:
@@ -201,7 +199,7 @@ class Main(QMainWindow):
 
     # ------------------------------------------------------------------ chrome
     def _sidebar(self):
-        sb = QFrame(); sb.setObjectName("sidebar"); sb.setFixedWidth(240)
+        sb = AuroraSidebar(); sb.setFixedWidth(240)
         v = QVBoxLayout(sb); v.setContentsMargins(0, 26, 0, 18); v.setSpacing(2)
         top = QHBoxLayout(); top.setContentsMargins(20, 0, 20, 0)
         icon = resources.files("oncomosaic.data").joinpath("icon.png")
@@ -391,7 +389,7 @@ class Main(QMainWindow):
                                      "study design needs. Every setting is saved with the results.")
         grid = QGridLayout(); grid.setSpacing(18); v.addLayout(grid)
 
-        f, l = card("General", INK)
+        f, l = card("General", NORMAL)
         self.outdir = QLineEdit(str(Path.home() / "OncoMOSAIC_results"))
         l.addWidget(row("Results folder", self._with_browse(self.outdir, True)))
         self.threads = QSpinBox(); self.threads.setRange(1, 256); self.threads.setValue(c["threads"])
@@ -438,7 +436,7 @@ class Main(QMainWindow):
         self.dropxy = Toggle("Remove chrX / chrY probes"); l.addWidget(self.dropxy)
         grid.addWidget(f, 2, 0)
 
-        f, l = card("Read preprocessing", "#9c8f74")
+        f, l = card("Read preprocessing", TUMOR)
         self.minq = QSpinBox(); self.minq.setRange(0, 40); self.minq.setValue(c["qc"]["fastp"]["qualified_quality_phred"])
         self.minlen = QSpinBox(); self.minlen.setRange(10, 300); self.minlen.setValue(c["qc"]["fastp"]["length_required"])
         l.addWidget(row("Base quality ≥", self.minq)); l.addWidget(row("Read length ≥", self.minlen))
@@ -575,7 +573,7 @@ class Main(QMainWindow):
         w, v = self.page("Reference data", "GRCh38 with GENCODE v50. Only the packs your samples need are "
                                            "downloaded, once, and every file is checked against a checksum. "
                                            "Panel and exome runs with a BED file fetch only their target regions.")
-        f, l = card("Location", INK)
+        f, l = card("Location", NORMAL)
         self.refdir = QLineEdit(str(Reference(self.cfg).root))
         l.addWidget(row("Reference folder", self._with_browse(self.refdir, True)))
         v.addWidget(f)

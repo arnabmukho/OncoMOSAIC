@@ -26,6 +26,8 @@ class StatTile(QWidget):
         self.mono, self.caption, self.colour, self.value = monogram, caption, colour, 0
         self.setMinimumHeight(92)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.phase = (hash(caption) % 100) / 100.0
+        _subscribe(self)
 
     def setValue(self, v: int):
         self.value = v
@@ -43,6 +45,16 @@ class StatTile(QWidget):
         p.drawEllipse(QPointF(r.right() - 8, r.top() + 8), 44, 44)
         p.setBrush(tint(self.colour, 0.9)); p.drawEllipse(QPointF(r.right() - 8, r.top() + 8), 30, 30)
         p.restore()
+        # travelling light sheen across the tile
+        from PySide6.QtGui import QLinearGradient as _LG
+        t = (_CLOCK["t"] * 0.22 + self.phase) % 1.6 - 0.3
+        sx = r.left() + r.width() * t
+        sheen = _LG(QPointF(sx - 60, r.top()), QPointF(sx + 60, r.bottom()))
+        sheen.setColorAt(0, QColor(255, 255, 255, 0)); sheen.setColorAt(0.5, QColor(255, 255, 255, 120))
+        sheen.setColorAt(1, QColor(255, 255, 255, 0))
+        p.setPen(Qt.NoPen); p.setBrush(sheen); p.drawRoundedRect(r, 16, 16)
+        glow = QColor(self.colour); glow.setAlpha(int(90 + 60 * math.sin(_CLOCK["t"] * 1.5 + self.phase * 6)))
+        p.setPen(QPen(glow, 1.6)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
         # badge
         d = 46
         badge = QRectF(r.left() + 18, r.center().y() - d / 2, d, d)
@@ -231,3 +243,94 @@ class Legend(QWidget):
             p.setPen(QPen(QColor("#14213d"), 2)); p.setBrush(QColor(col)); p.drawEllipse(QPointF(x + 8, 34), 6, 6)
             p.setPen(QColor("#4b463c")); p.drawText(QRectF(x + 20, 24, 90, 22), Qt.AlignVCenter, name)
             x += 100
+
+
+# ---------------------------------------------------------------- animated chrome
+from PySide6.QtGui import QConicalGradient, QLinearGradient, QRadialGradient  # noqa: E402
+from PySide6.QtWidgets import QFrame  # noqa: E402
+
+_CLOCK = {"t": 0.0, "subs": []}
+
+
+def _clock_tick():
+    _CLOCK["t"] += 0.04
+    for w in list(_CLOCK["subs"]):
+        try:
+            if w.isVisible():
+                w.update()
+        except RuntimeError:          # widget deleted
+            _CLOCK["subs"].remove(w)
+
+
+def _subscribe(w):
+    if "timer" not in _CLOCK:
+        _CLOCK["timer"] = QTimer(); _CLOCK["timer"].timeout.connect(_clock_tick); _CLOCK["timer"].start(40)
+    _CLOCK["subs"].append(w)
+
+
+class AuroraSidebar(QFrame):
+    """Deep aubergine-to-teal gradient with slowly drifting omics-coloured light."""
+
+    BLOBS = [("#3a9bdc", 0.25, 0.18, 0.9), ("#8f63e8", 0.75, 0.48, 1.3), ("#e0a526", 0.3, 0.82, 0.7),
+             ("#2a9d8f", 0.8, 0.95, 1.1)]
+
+    def __init__(self):
+        super().__init__(); self.setObjectName("sidebar"); _subscribe(self)
+
+    def paintEvent(self, _):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        g = QLinearGradient(0, 0, w * 0.4, h)
+        g.setColorAt(0, QColor("#24123a")); g.setColorAt(0.55, QColor("#16233f")); g.setColorAt(1, QColor("#0c3a40"))
+        p.fillRect(self.rect(), g)
+        t = _CLOCK["t"]
+        for col, fx, fy, speed in self.BLOBS:
+            cx = w * (fx + 0.18 * math.sin(t * 0.35 * speed + fy * 6))
+            cy = h * (fy + 0.05 * math.cos(t * 0.3 * speed + fx * 5))
+            r = w * 0.95
+            rg = QRadialGradient(QPointF(cx, cy), r)
+            c = QColor(col); c.setAlpha(70); rg.setColorAt(0, c); c.setAlpha(0); rg.setColorAt(1, c)
+            p.setPen(Qt.NoPen); p.setBrush(rg); p.drawEllipse(QPointF(cx, cy), r, r)
+        # fine sheen on the right edge
+        edge = QLinearGradient(w - 1, 0, w - 1, h)
+        edge.setColorAt(0, QColor(255, 255, 255, 0)); edge.setColorAt(0.5, QColor(255, 255, 255, 50)); edge.setColorAt(1, QColor(255, 255, 255, 0))
+        p.setPen(QPen(edge, 1)); p.drawLine(w - 1, 0, w - 1, h)
+
+
+class GlowCard(QFrame):
+    """Rounded card with a glowing border in the layer colour and a light band sweeping around it."""
+
+    def __init__(self, colour: str = "#14213d"):
+        super().__init__()
+        self.colour = QColor(colour); self.offset = (hash(colour) % 360)
+        self.setObjectName("glowcard"); self.setAttribute(Qt.WA_StyledBackground, False)
+        _subscribe(self)
+
+    def paintEvent(self, _):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        c = self.colour
+        # outer soft halo
+        for i, a in enumerate((18, 10, 5)):
+            halo = QColor(c); halo.setAlpha(a)
+            p.setPen(QPen(halo, 2)); p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(-2 - i * 2, -2 - i * 2, 2 + i * 2, 2 + i * 2), 18 + i * 2, 18 + i * 2)
+        # body: warm paper with a whisper of the layer colour at the top
+        body = QLinearGradient(r.topLeft(), r.bottomLeft())
+        body.setColorAt(0, tint(c.name(), 0.93)); body.setColorAt(0.35, QColor("#fffdf8")); body.setColorAt(1, QColor("#fffdf8"))
+        p.setPen(Qt.NoPen); p.setBrush(body); p.drawRoundedRect(r, 16, 16)
+        # rotating illuminated border
+        ang = (self.offset + _CLOCK["t"] * 40) % 360
+        cg = QConicalGradient(r.center(), -ang)
+        base = tint(c.name(), 0.55)
+        bright = QColor(c); bright.setAlpha(255)
+        cg.setColorAt(0.0, bright); cg.setColorAt(0.08, base); cg.setColorAt(0.5, tint(c.name(), 0.7))
+        cg.setColorAt(0.92, base); cg.setColorAt(1.0, bright)
+        p.setPen(QPen(cg, 2.2)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
+        # moving highlight dot riding the border
+        path = QPainterPath(); path.addRoundedRect(r, 16, 16)
+        pt = path.pointAtPercent(((ang / 360.0) + 0.0) % 1.0)
+        rg = QRadialGradient(pt, 14)
+        hc = QColor(c); hc.setAlpha(150); rg.setColorAt(0, QColor(255, 255, 255, 220)); rg.setColorAt(0.3, hc)
+        hc.setAlpha(0); rg.setColorAt(1, hc)
+        p.setPen(Qt.NoPen); p.setBrush(rg); p.drawEllipse(pt, 14, 14)
