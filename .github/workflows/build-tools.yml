@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-22.04          # older glibc => AppImage runs on most distros
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip
+      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip nasm
       - run: bash packaging/tools/build.sh dist/tools
       - run: CHECKSUMS="$PWD/checksums-linux.txt" bash packaging/tools/smoke.sh dist/tools
       - uses: actions/upload-artifact@v4

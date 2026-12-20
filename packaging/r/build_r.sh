@@ -54,9 +54,9 @@ if [ $WIN = 0 ]; then
 fi
 # Bundle shared libraries R needs that are not part of glibc (Linux AppImage portability)
 if [ $WIN = 0 ]; then
-  find "$OUT/R" -name '*.so*' -o -path '*/bin/exec/R' | xargs ldd 2>/dev/null | awk '$3 ~ /^\// {print $3}' | sort -u \
+  { find "$OUT/R" -name '*.so*' -o -path '*/bin/exec/R' | xargs ldd 2>/dev/null || true; } | awk '$3 ~ /^\// {print $3}' | sort -u \
     | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux|libgcc_s|libstdc\+\+)[.-]' \
-    | grep -v "$OUT" | xargs -r -I{} cp -L {} "$OUT/R/lib/R/lib/"
+    | { grep -v "$OUT" || true; } | xargs -r -I{} cp -L {} "$OUT/R/lib/R/lib/"
 fi
 # GRCh38 probe manifests and masks
 mkdir -p "$OUT/share/infinium"

@@ -12,7 +12,7 @@ case "$(uname -s)" in
 esac
 W=$(mktemp -d); mkdir -p "$W/lib"
 RE "options(repos=c(CRAN='https://cloud.r-project.org')); BiocManager::install('minfiData', lib='$(P "$W/lib")', ask=FALSE, update=FALSE, version='3.20')"
-RE ".libPaths(c('$(P "$W/lib")', .libPaths())); d <- system.file('extdata', package='minfiData'); s <- read.metharray.sheet(d); write.table(data.frame(sample=s\$Sample_Name, type=ifelse(s\$status=='cancer','tumor','normal'), idat_prefix=gsub('[\\\\]','/',s\$Basename)), '$(P "$W/sheet.tsv")', sep='\t', quote=FALSE, row.names=FALSE)" -e "suppressMessages(library(minfi))" 2>&1 | tail -3
+RE "suppressMessages(library(minfi)); .libPaths(c('$(P "$W/lib")', .libPaths())); d <- system.file('extdata', package='minfiData'); s <- read.metharray.sheet(d); write.table(data.frame(sample=s\$Sample_Name, type=ifelse(s\$status=='cancer','tumor','normal'), idat_prefix=gsub('[\\\\]','/',s\$Basename)), '$(P "$W/sheet.tsv")', sep='\t', quote=FALSE, row.names=FALSE)" 2>&1 | tail -3
 RF "$(P "$ROOT/src/oncomosaic/rscripts/methylation.R")" \
   "$(P "$W/sheet.tsv")" "$(P "$W/out")" noob 0.01 0.1 true false 42 "$(P "$T/share/infinium")"
 cat "$W/out/summary.txt"

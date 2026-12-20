@@ -17,7 +17,7 @@ jobs:
       - name: free disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost && df -h /
       - run: sudo mkdir -p /mnt/ref && sudo chown $USER /mnt/ref
-      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip
+      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev libdeflate-dev libisal-dev libncurses-dev libcurl4-openssl-dev unzip nasm
       - run: bash packaging/tools/build.sh "$RUNNER_TEMP/tools"
         if: ${{ contains(inputs.packs, matrix.pack) }}
       - run: TOOLS="$RUNNER_TEMP/tools" bash packaging/reference/build_reference.sh ${{ matrix.pack }} /mnt/ref
