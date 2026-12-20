@@ -27,12 +27,25 @@ def bundle_dir() -> Path:
 ALIASES = {"hisat2": "hisat2-align-s", "hisat2-build": "hisat2-build-s"}
 
 
+def _dirs() -> list[Path]:
+    from .runtime import search_dirs
+    return search_dirs()
+
+
+def locate(rel: str) -> Path:
+    """First existing <dir>/<rel> over bundle + runtime packs; else the expected runtime location
+    (so dry runs can print commands before the engine has been downloaded)."""
+    for d in _dirs():
+        if (d / rel).exists():
+            return d / rel
+    from .runtime import pack_dir
+    return pack_dir("rmeth" if rel.startswith(("R", "share/infinium")) else "java") / rel
+
+
 def find(name: str) -> str:
     """Return the path of a native tool, preferring the bundled copy."""
     if name == "java":
-        jre = bundle_dir() / "jre" / "bin" / f"java{EXE}"
-        if jre.exists():
-            return str(jre)
+        return str(locate(f"jre/bin/java{EXE}"))
     name = ALIASES.get(name, name)
     for cand in (bundle_dir() / "bin" / f"{name}{EXE}", bundle_dir() / "bin" / name):
         if cand.exists():
@@ -46,15 +59,13 @@ def find(name: str) -> str:
 def java_jar(jar: str) -> list[str]:
     """Command prefix for a bundled Java tool (GATK, Picard, VarScan, FastQC)."""
     java = find("java")
-    path = bundle_dir() / "share" / jar
-    if not path.exists():
-        raise FileNotFoundError(f"bundled jar not found: {path}")
+    path = locate(f"share/{jar}")
     return [java, "-XX:+UseSerialGC", f"-Djava.io.tmpdir={os.environ.get('ONCOMOSAIC_TMP', '.')}", "-jar", str(path)]
 
 
 def fastqc(threads: int, outdir, fastqs) -> list:
     """FastQC launched directly through the bundled JRE (no Perl wrapper needed on Windows)."""
-    d = bundle_dir() / "share" / "FastQC"
+    d = locate("share/FastQC")
     cp = os.pathsep.join([str(d), str(d / "*")])
     return [find("java"), "-Xmx1g", "-Djava.awt.headless=true", f"-Dfastqc.output_dir={outdir}",
             f"-Dfastqc.threads={threads}", "-Dfastqc.quiet=true", "-cp", cp,
@@ -62,7 +73,7 @@ def fastqc(threads: int, outdir, fastqs) -> list:
 
 
 def r_home() -> Path:
-    base = bundle_dir() / "R"
+    base = locate("R")
     return base if os.name == "nt" else base / "lib" / "R"
 
 
@@ -71,14 +82,12 @@ def rscript(script) -> list:
     home = r_home()
     if os.name == "nt":
         exe = home / "bin" / "x64" / "Rscript.exe"
-        return [str(exe if exe.exists() else find("Rscript")), "--vanilla", str(script)]
+        return [str(exe), "--vanilla", str(script)]
     exe = home / "bin" / "R"                      # relocatable launcher (Rscript has a fixed prefix)
-    if not exe.exists():
-        exe = Path(find("R"))
     # Not --vanilla: the bundled etc/Rprofile.site must load (portability shims). User profiles stay off.
     return [str(exe), "--no-echo", "--no-save", "--no-restore", "--no-init-file", "--no-environ",
             f"--file={script}", "--args"]
 
 
 def infinium_dir() -> Path:
-    return bundle_dir() / "share" / "infinium"
+    return locate("share/infinium")

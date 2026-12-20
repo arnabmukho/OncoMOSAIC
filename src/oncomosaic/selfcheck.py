@@ -43,9 +43,14 @@ def run_checks() -> int:
         ("fastp", [find("fastp"), "--version"], "fastp"),
         ("hisat2", [find("hisat2"), "--version"], "version"),
         ("featureCounts", [find("featureCounts"), "-v"], "featureCounts"),
-        ("java", [find("java"), "-version"], "version"),
-        ("GATK", [*java_jar("gatk-package-local.jar"), "--version"], "Version"),
     ]
+    from . import runtime
+    if runtime.present("java"):
+        checks += [("java", [find("java"), "-version"], "version"),
+                   ("GATK", [*java_jar("gatk-package-local.jar"), "--version"], "Version")]
+    else:
+        print(f"  --  {'java + GATK':14s} not downloaded yet (fetched automatically on first DNA/RNA run, "
+              f"or now with 'oncomosaic setup')")
     failed = 0
     for name, cmd, expect in checks:
         try:
@@ -55,7 +60,9 @@ def run_checks() -> int:
         failed += not ok
         print(f"  {'OK ' if ok else 'FAIL'} {name:14s} {msg}")
     script = Path(__file__).parent / "rscripts" / "check.R"
-    if script.exists():
+    if not runtime.present("rmeth"):
+        print(f"  --  {'R + minfi':14s} not downloaded yet (fetched automatically on first methylation run)")
+    elif script.exists():
         try:
             ok, msg = _try([*rscript(script)], "minfi")
         except FileNotFoundError as e:

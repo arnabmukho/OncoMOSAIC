@@ -35,6 +35,12 @@ jobs:
         run: |
           dist/OncoMOSAIC/oncomosaic-cli check
           dist/OncoMOSAIC/OncoMOSAIC --selftest
+      - name: move engines into runtime packs (downloaded on first use) and publish them
+        run: |
+          git config --global --add safe.directory "$PWD"
+          dnf install -y 'dnf-command(config-manager)' >/dev/null && dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && dnf install -y gh >/dev/null
+          V=$(echo "${GITHUB_REF_NAME}" | sed 's/^v//; s/^main$/0.0.0/')
+          GITHUB_REPOSITORY=$GITHUB_REPOSITORY bash packaging/app/split_runtime.sh dist/OncoMOSAIC/tools linux-x64 "$V"
       - run: bash packaging/app/build_linux_packages.sh "$(echo "${GITHUB_REF_NAME}" | sed 's/^v//; s/^main$/0.0.0/')"
       - uses: actions/upload-artifact@v4
         with: {name: linux-packages, path: release/*, compression-level: 0}
@@ -65,6 +71,11 @@ jobs:
           pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - shell: msys2 {0}
         run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && ANNO_OUT="$PWD/build/methanno" bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+      - name: move engines into runtime packs (downloaded on first use) and publish them
+        shell: bash
+        run: |
+          V=$(echo "${GITHUB_REF_NAME}" | sed 's/^v//; s/^main$/0.0.0/')
+          bash packaging/app/split_runtime.sh dist/OncoMOSAIC/tools windows-x64 "$V"
       - shell: pwsh
         run: |
           dist\OncoMOSAIC\oncomosaic-cli.exe check
@@ -98,6 +109,8 @@ jobs:
           A=$(ls pkg/*.AppImage); chmod +x "$A"
           export APPIMAGE_EXTRACT_AND_RUN=1
           "$A" cli --version
+          "$A" cli check                      # before engines: native tools only
+          "$A" cli setup                      # first-use download of the engines (Java/GATK, R/minfi)
           "$A" cli check
           "$A" --selftest
           mkdir -p t && cd t && printf 'sample,patient,type,assay,fastq_1,fastq_2,idat_prefix\nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,\nN,P,normal,WES,n1.fq.gz,n2.fq.gz,\nR,P,tumor,RNA,r1.fq.gz,,\n' > s.csv
@@ -125,6 +138,7 @@ jobs:
           $setup = (Get-ChildItem pkg\*.exe)[0].FullName
           Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/DIR=C:\OncoMOSAIC' -Wait
           C:\OncoMOSAIC\oncomosaic-cli.exe --version
+          C:\OncoMOSAIC\oncomosaic-cli.exe setup
           C:\OncoMOSAIC\oncomosaic-cli.exe check
           if ($LASTEXITCODE -ne 0) { exit 1 }
           C:\OncoMOSAIC\OncoMOSAIC.exe --selftest | Out-Host

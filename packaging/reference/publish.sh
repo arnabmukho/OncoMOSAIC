@@ -16,7 +16,8 @@ if [ "$PACK" = knownsites ]; then
 else
   tar -cf - -C "$PACK" . | split -b 1900m -d -a 2 - "$A/$PACK.tar.part"
 fi
-python3 - "$PACK" "$A" > "manifest-$PACK.json" <<'PY'
+PY=$(command -v python3 || command -v python)
+"$PY" - "$PACK" "$A" > "manifest-$PACK.json" <<'PY'
 import hashlib, json, os, sys
 pack, d = sys.argv[1], sys.argv[2]
 files = []
@@ -29,6 +30,6 @@ print(json.dumps({"pack": pack, "kind": "vcf-per-chrom" if pack == "knownsites" 
 PY
 cp "manifest-$PACK.json" "$A/"
 R="--repo ${GITHUB_REPOSITORY:-arnabmukho/OncoMOSAIC}"
-gh release view "$TAG" $R >/dev/null 2>&1 || gh release create "$TAG" $R --title "Reference bundle: GRCh38 + GENCODE v50" \
-  --notes "Reference data used by OncoMOSAIC. Installed automatically by the app on first run; no manual download needed." --prerelease
+gh release view "$TAG" $R >/dev/null 2>&1 || gh release create "$TAG" $R --title "${TITLE:-Reference bundle: GRCh38 + GENCODE v50}" \
+  --notes "${NOTES:-Reference data used by OncoMOSAIC. Installed automatically by the app on first run; no manual download needed.}" --prerelease || true   # a parallel job may have created it
 gh release upload "$TAG" "$A"/* --clobber $R

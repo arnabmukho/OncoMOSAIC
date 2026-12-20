@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import resources, __version__, pipeline, samplesheet
+from . import resources, runtime, __version__, pipeline, samplesheet
 from .config import free_space_gb, load_config
 from .reference import Reference
 
@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     val = sub.add_parser("validate", help="check a samplesheet")
     val.add_argument("samplesheet")
 
+    st = sub.add_parser("setup", help="download the analysis engines now (otherwise done on first use)")
+    st.add_argument("--engines", default="java,rmeth", help="java (GATK/VarScan/FastQC), rmeth (R + minfi)")
+
     ref = sub.add_parser("reference", help="install the GRCh38 + GENCODE reference bundle")
     ref.add_argument("--dir")
     ref.add_argument("--packs", default="core,bwa,hisat2,knownsites")
@@ -51,6 +54,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "validate":
         sheet = samplesheet.load(a.samplesheet)
         print(f"OK: {len(sheet.samples)} samples, {len(sheet.tumor_normal_pairs())} tumor(s) for somatic")
+        return 0
+
+    if a.cmd == "setup":
+        runtime.ensure([e.strip() for e in a.engines.split(",") if e.strip()])
+        logging.info("analysis engines ready in %s", runtime.root())
         return 0
 
     if a.cmd == "reference":
@@ -77,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
                         "continue but the OS will page to disk and alignment will be much slower.",
                         budget.ram_gb, resources.BWA_INDEX_GB + resources.OS_RESERVE_GB)
     if not a.dry_run:
+        runtime.ensure(runtime.needed(assays, any(x.fastq_1 for x in sheet.samples)))
         need, have = resources.check_disk(sheet, out)
         logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)
         if have < need and not a.ignore_disk:
