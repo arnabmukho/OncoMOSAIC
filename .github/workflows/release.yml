@@ -17,7 +17,7 @@ jobs:
       - name: build dependencies
         run: |
           dnf install -y dnf-plugins-core epel-release && dnf config-manager --set-enabled powertools
-          dnf install -y git gcc gcc-c++ gcc-gfortran make cmake autoconf automake libtool nasm patch unzip zip xz \
+          dnf install -y git gcc gcc-c++ gcc-gfortran libstdc++-static glibc-static diffutils make cmake autoconf automake libtool nasm patch unzip zip xz \
             bzip2 which file findutils zlib-devel bzip2-devel xz-devel libcurl-devel openssl-devel ncurses-devel \
             libxml2-devel libpng-devel libjpeg-turbo-devel pcre2-devel libicu-devel readline-devel \
             python3.12 python3.12-devel python3.12-pip dpkg fuse-libs \
