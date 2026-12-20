@@ -35,7 +35,7 @@ LINES = {  # line id: (colour, legend)
 STATIONS = [
     ("dqc", "DNA", "FastQC", 170, 150, "above", ("fastqc_",)),
     ("dtrim", "DNA", "fastp", 280, 150, "below", ("fastp_",)),
-    ("dalign", "DNA", "BWA-MEM", 400, 150, "below", ("bwa_", "sort_")),
+    ("dalign", "DNA", "BWA-MEM", 400, 150, "above", ("bwa_", "sort_")),
     ("dmd", "DNA", "markdup", 510, 150, "above", ("markdup_",)),
     ("dbqsr", "DNA", "GATK BQSR", 620, 150, "above", ("bqsr_",)),
     ("dgerm", "DNA", "HaplotypeCaller", 760, 90, "above", ("haplotypecaller_", "germline_filter_")),
@@ -57,7 +57,7 @@ FILES = [
     ("f_fq_dna", "fastq", 40, 150, "DNA"), ("f_vcf", "vcf", 1035, 150, "DNA"), ("f_bam", "bam", 560, 250, "QC"),
     ("f_fq_rna", "fastq", 40, 330, "RNA"), ("f_counts", "tsv", 900, 330, "RNA"),
     ("f_idat", "idat", 40, 460, "METH"), ("f_beta", "tsv", 900, 460, "METH"),
-    ("f_fasta", "fasta", 40, 40, "REF"),
+    ("f_fasta", "fasta", 40, 240, "REF"),
 ]
 # tracks: line, from, to (station or file ids)
 TRACKS = [
@@ -99,6 +99,24 @@ def metro_path(a: QPointF, b: QPointF, bend=18.0) -> QPainterPath:
     return path
 
 
+def _now():
+    import time
+    return time.monotonic()
+
+
+def rounded_poly(pts, bend=18.0) -> QPainterPath:
+    path = QPainterPath(pts[0])
+    for i in range(1, len(pts) - 1):
+        prev, cur, nxt = pts[i - 1], pts[i], pts[i + 1]
+        v1 = QPointF(cur.x() - prev.x(), cur.y() - prev.y()); l1 = math.hypot(v1.x(), v1.y()) or 1
+        v2 = QPointF(nxt.x() - cur.x(), nxt.y() - cur.y()); l2 = math.hypot(v2.x(), v2.y()) or 1
+        r = min(bend, l1 / 2, l2 / 2)
+        path.lineTo(QPointF(cur.x() - v1.x() / l1 * r, cur.y() - v1.y() / l1 * r))
+        path.quadTo(cur, QPointF(cur.x() + v2.x() / l2 * r, cur.y() + v2.y() / l2 * r))
+    path.lineTo(pts[-1])
+    return path
+
+
 class Track(QGraphicsItem):
     def __init__(self, line, a, b):
         super().__init__()
@@ -113,16 +131,16 @@ class Track(QGraphicsItem):
     def refresh(self):
         self.prepareGeometryChange()
         a, b = self.a.anchor(out=True), self.b.anchor(out=False)
-        if self.line == "REF":                     # reference line: drop vertically into the aligner
-            mid = QPointF(b.x(), a.y())
-            p = metro_path(a, mid); p.lineTo(b)
-            self.path = p
+        if self.line == "REF":                     # reference feeder: run between the lanes, then turn into the aligner
+            b = self.b.pos()
+            edge = QPointF(b.x(), b.y() + (R + 2 if b.y() > a.y() else -(R + 2)) * -1)
+            self.path = rounded_poly([a, QPointF(b.x(), a.y()), edge], 22)
         else:
             self.path = metro_path(a, b)
         self.update()
 
     def boundingRect(self):
-        return self.path.boundingRect().adjusted(-14, -14, 14, 14)
+        return self.path.boundingRect().adjusted(-14, -14, 110, 14)
 
     def shape(self):
         s = QPainterPathStroker(); s.setWidth(12); return s.createStroke(self.path)
@@ -148,7 +166,24 @@ class Track(QGraphicsItem):
         width = 9 if self.line not in ("QC",) else 6
         pen = QPen(base, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         if self.line == "REF":
-            pen.setStyle(Qt.SolidLine)
+            # reference "cable": green rail with a light core and flowing dashes once it is in use
+            p.setPen(QPen(base, 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.setBrush(Qt.NoBrush); p.drawPath(self.path)
+            core = QColor("#ffffff"); core.setAlpha(230 if self.active else 120)
+            p.setPen(QPen(core, 2.6, Qt.SolidLine, Qt.RoundCap)); p.drawPath(self.path)
+            if self.active and st != PENDING:
+                dash = QPen(QColor(LINES["REF"][0]).darker(120), 2.6, Qt.CustomDashLine, Qt.FlatCap)
+                dash.setDashPattern([2.5, 3.5]); dash.setDashOffset(-(_now() * 6) % 6)
+                p.setPen(dash); p.drawPath(self.path)
+            if self.active:
+                tag = getattr(self.b, "label", "")
+                txt = "BWA index" if "BWA" in tag else "HISAT2 index" if "HISAT2" in tag else "index"
+                end = self.path.pointAtPercent(1.0); y = (end.y() + self.path.pointAtPercent(0).y()) / 2
+                f = QFont("Segoe UI"); f.setPointSizeF(7.5); f.setBold(True); p.setFont(f)
+                wtag = p.fontMetrics().horizontalAdvance(txt) + 14
+                box = QRectF(end.x() + 10, y - 9, wtag, 18)
+                p.setPen(QPen(base, 1.2)); p.setBrush(QColor("#f3fbf6")); p.drawRoundedRect(box, 9, 9)
+                p.setPen(QColor(LINES["REF"][0]).darker(140)); p.drawText(box, Qt.AlignCenter, txt)
+            return
         p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawPath(self.path)
         if st == RUNNING and self.train is not None and self.active:
             # lit portion behind the train + glowing train
@@ -501,4 +536,6 @@ class PipelineGraph(QGraphicsView):
         for t in self.tracks:
             if t.train is not None:
                 t.train = (t.train + 0.018) % 1.0; t.update()
+            elif t.line == "REF" and t.active:
+                t.update()
 
