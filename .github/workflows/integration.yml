@@ -1,0 +1,77 @@
+name: integration
+on: {workflow_dispatch: {}}
+permissions: {contents: read, actions: read}
+env: {GH_TOKEN: "${{ github.token }}"}
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch built tools
+        run: |
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-linux-x64 -D tools && chmod -R +x tools/bin tools/jre/bin
+      - run: curl -fsSL -o gencode.gtf.gz https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_50/gencode.v50.primary_assembly.annotation.gtf.gz
+      - run: PATH="$PWD/tools/bin:$PATH" CURL_CA_BUNDLE="$PWD/tools/share/cacert.pem" bash tests/integration/prepare_testdata.sh testdata "$PWD/gencode.gtf.gz"
+      - uses: actions/upload-artifact@v4
+        with: {name: testdata, path: testdata, compression-level: 0}
+  run:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-22.04, windows-2022]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/download-artifact@v4
+        with: {name: testdata, path: testdata}
+      - name: fetch built tools and R runtime
+        run: |
+          plat=$([ "$RUNNER_OS" = Windows ] && echo windows || echo linux)
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-$plat-x64 -D tools
+          rid=$(gh run list -w r-runtime -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $rid -n r-runtime-$plat-x64 -D rt && tar -xzf rt/r-runtime-$plat-x64.tar.gz
+          [ "$RUNNER_OS" = Windows ] || chmod -R +x tools/bin tools/jre/bin tools/R/lib/R/bin
+      - run: pip install .
+      - name: install reference (core, bwa, hisat2)
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref"
+          oncomosaic reference --packs core,bwa,hisat2
+      - name: run pipeline
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref"
+          cd testdata
+          oncomosaic run samplesheet.csv -o ../results --bed targets_chr22.bed --mode germline,somatic --threads 4
+      - if: always()
+        run: python tests/integration/evaluate.py results testdata | tee report-${{ runner.os }}.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ runner.os }}
+          path: |
+            report-*.json
+            results/logs
+            results/**/*.annotated.tsv
+            results/rna/matrices
+  compare:
+    needs: run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: results-*}
+      - name: Linux vs Windows outputs must be identical
+        run: |
+          python3 - <<'PY'
+          import json
+          a = json.load(open("results-Linux/report-Linux.json")); b = json.load(open("results-Windows/report-Windows.json"))
+          print(json.dumps({k: v for k, v in a.items() if k != "checksums"}, indent=1))
+          diff = [k for k in set(a["checksums"]) | set(b["checksums"]) if a["checksums"].get(k) != b["checksums"].get(k)]
+          print(f"{len(a['checksums'])} output files compared; {len(diff)} differ")
+          for k in sorted(diff): print("DIFF", k)
+          raise SystemExit(1 if diff else 0)
+          PY
