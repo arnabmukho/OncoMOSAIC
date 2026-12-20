@@ -9,6 +9,11 @@ if [ $WIN = 1 ]; then
   curl -fsSL --retry 5 -o "$W/r.exe" https://cran.r-project.org/bin/windows/base/old/$R_VER/R-$R_VER-win.exe
   "$W/r.exe" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //NOICONS //DIR="$(cygpath -w "$OUT/R")" //COMPONENTS=main,x64
   for i in $(seq 60); do [ -f "$OUT/R/bin/x64/R.exe" ] && break; sleep 5; done
+  # Rtools (build-time only) for the few CRAN packages without Windows binaries, e.g. restfulr
+  if [ ! -d /c/rtools44 ]; then
+    curl -fsSL --retry 5 -o "$W/rtools.exe" https://cran.r-project.org/bin/windows/Rtools/rtools44/files/rtools44-6459-6401.exe
+    "$W/rtools.exe" //VERYSILENT //SUPPRESSMSGBOXES //DIR=C:\\rtools44
+  fi
   R=("$OUT/R/bin/x64/Rscript.exe" --vanilla); REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=both; NCPU=1
 else
   curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
