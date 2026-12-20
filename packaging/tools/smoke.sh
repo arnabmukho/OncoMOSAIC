@@ -30,4 +30,7 @@ mkdir -p fqc
 if [ -n "$X" ]; then TW=$(cygpath -w "$T"); CP="$TW\\share\\FastQC;$TW\\share\\FastQC\\*"; else CP="$T/share/FastQC:$T/share/FastQC/*"; fi
 "$T/jre/bin/java$X" -Djava.awt.headless=true -Dfastqc.output_dir=fqc -cp "$CP" uk.ac.babraham.FastQC.FastQCApplication r1.fq >/dev/null 2>&1
 test -f fqc/r1_fastqc.html && echo "fastqc ok"
+export CURL_CA_BUNDLE="$T/share/cacert.pem"
+n=$(tabix$X https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz 17:43044295-43050000 | wc -l)
+[ "$n" -gt 10 ] && echo "remote range query ok ($n records)"
 echo SMOKE_OK
