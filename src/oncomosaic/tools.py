@@ -75,7 +75,9 @@ def rscript(script) -> list:
     exe = home / "bin" / "R"                      # relocatable launcher (Rscript has a fixed prefix)
     if not exe.exists():
         exe = Path(find("R"))
-    return [str(exe), "--no-echo", "--no-restore", "--vanilla", f"--file={script}", "--args"]
+    # Not --vanilla: the bundled etc/Rprofile.site must load (portability shims). User profiles stay off.
+    return [str(exe), "--no-echo", "--no-save", "--no-restore", "--no-init-file", "--no-environ",
+            f"--file={script}", "--args"]
 
 
 def infinium_dir() -> Path:

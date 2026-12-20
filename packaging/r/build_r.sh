@@ -72,6 +72,26 @@ if [ $WIN = 0 ]; then
     rel=$(realpath --relative-to="$(dirname "$f")" "$OUT/R/lib/R/lib")
     patchelf --set-rpath "\$ORIGIN/$rel" "$f"
   done
+  # Minimal distributions (Fedora, RHEL, openSUSE, Arch containers) ship without /usr/bin/which, which
+  # base R's Sys.which() calls while 'utils' loads. Replace it with an equivalent pure-R PATH search.
+  cat >> "$OUT/R/lib/R/etc/Rprofile.site" <<'RPS'
+local({
+  sys_which <- function(names) {
+    res <- character(length(names)); names(res) <- names
+    dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1]]
+    for (i in seq_along(names)) {
+      n <- names[i]
+      if (is.na(n) || !nzchar(n)) next
+      cands <- if (grepl("/", n, fixed = TRUE)) n else file.path(dirs[nzchar(dirs)], n)
+      for (f in cands) if (file.exists(f) && !dir.exists(f) && file.access(f, 1L) == 0L) { res[i] <- f; break }
+    }
+    res
+  }
+  for (e in list(baseenv(), .BaseNamespaceEnv)) {
+    unlockBinding("Sys.which", e); assign("Sys.which", sys_which, envir = e); lockBinding("Sys.which", e)
+  }
+})
+RPS
   cat > "$OUT/R/lib/R/etc/ldpaths" <<'LDP'
 ## OncoMOSAIC: bundled libraries are found through RPATH; leave the caller's LD_LIBRARY_PATH untouched.
 : ${JAVA_HOME=}

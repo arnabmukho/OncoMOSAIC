@@ -7,8 +7,9 @@ case "$(uname -s)" in
     RE() { "$T/R/bin/x64/Rscript.exe" --vanilla -e "$@"; }
     RF() { local f=$1; shift; "$T/R/bin/x64/Rscript.exe" --vanilla "$f" "$@"; } ;;
   *) P() { echo "$1"; }
-    RE() { "$T/R/lib/R/bin/R" --no-echo --vanilla -e "$@"; }
-    RF() { local f=$1; shift; "$T/R/lib/R/bin/R" --no-echo --no-restore --vanilla --file="$f" --args "$@"; } ;;
+    RO="--no-echo --no-save --no-restore --no-init-file --no-environ"
+    RE() { "$T/R/lib/R/bin/R" $RO -e "$@"; }
+    RF() { local f=$1; shift; "$T/R/lib/R/bin/R" $RO --file="$f" --args "$@"; } ;;
 esac
 W=$(mktemp -d); mkdir -p "$W/lib"
 RE "options(repos=c(CRAN='https://cloud.r-project.org')); BiocManager::install('minfiData', lib='$(P "$W/lib")', ask=FALSE, update=FALSE, version='3.20')"
