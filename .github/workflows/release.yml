@@ -17,7 +17,7 @@ jobs:
       - name: build dependencies
         run: |
           dnf install -y dnf-plugins-core epel-release && dnf config-manager --set-enabled powertools
-          dnf install -y git gcc gcc-c++ gcc-gfortran libstdc++-static glibc-static diffutils make cmake autoconf automake libtool nasm patch unzip zip xz \
+          dnf install -y git gcc gcc-c++ gcc-gfortran libstdc++-static glibc-static diffutils make cmake autoconf automake libtool nasm patch patchelf unzip zip xz \
             bzip2 which file findutils zlib-devel bzip2-devel xz-devel libcurl-devel openssl-devel ncurses-devel \
             libxml2-devel libpng-devel libjpeg-turbo-devel pcre2-devel libicu-devel readline-devel \
             python3.12 python3.12-devel python3.12-pip dpkg fuse-libs \
@@ -91,7 +91,7 @@ jobs:
         with: {name: linux-packages, path: pkg}
       - name: minimal GUI runtime libraries (normally present on desktop installs)
         run: |
-          if command -v apt-get >/dev/null; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libgl1 libegl1 libfontconfig1 libxkbcommon0 libdbus-1-3 >/dev/null;
+          if command -v apt-get >/dev/null; then for i in 1 2 3; do apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --fix-missing libgl1 libegl1 libfontconfig1 libxkbcommon0 libdbus-1-3 >/dev/null && break; sleep 20; done;
           elif command -v dnf >/dev/null; then dnf install -y -q mesa-libGL mesa-libEGL fontconfig libxkbcommon dbus-libs >/dev/null;
           elif command -v zypper >/dev/null; then zypper -n -q install Mesa-libGL1 Mesa-libEGL1 fontconfig libxkbcommon0 libdbus-1-3 >/dev/null;
           elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --quiet mesa fontconfig libxkbcommon dbus >/dev/null; fi

@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libbz2-dev liblzma-dev libpcre2-dev libicu-dev libreadline-dev
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libbz2-dev liblzma-dev libpcre2-dev libicu-dev libreadline-dev patchelf
       - run: bash packaging/r/build_r.sh dist/tools
       - run: CHECKSUMS="$PWD/r-checksums-linux.txt" BETA_COPY="$PWD/beta-linux.tsv" bash packaging/r/smoke_r.sh dist/tools
       - run: tar -C dist -czf r-runtime-linux-x64.tar.gz tools

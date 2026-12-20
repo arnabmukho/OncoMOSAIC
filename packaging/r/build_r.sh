@@ -65,6 +65,19 @@ if [ $WIN = 0 ]; then
   { find "$OUT/R" -name '*.so*' -o -path '*/bin/exec/R' | xargs ldd 2>/dev/null || true; } | awk '$3 ~ /^\// {print $3}' | sort -u \
     | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux|libgcc_s|libstdc\+\+|libR|libRblas|libRlapack)[.-]' \
     | { grep -v "$OUT" || true; } | xargs -r -I{} cp -n -L {} "$OUT/R/lib/R/lib/"
+  # Link every R binary to the bundled libraries through RPATH ($ORIGIN-relative) instead of putting them on
+  # LD_LIBRARY_PATH, where they would leak into system tools (sed, coreutils) on newer distributions.
+  find "$OUT/R/lib/R" -type f \( -name '*.so' -o -name '*.so.*' -o -path '*/bin/exec/R' \) | while read -r f; do
+    head -c4 "$f" | grep -q ELF || continue
+    rel=$(realpath --relative-to="$(dirname "$f")" "$OUT/R/lib/R/lib")
+    patchelf --set-rpath "\$ORIGIN/$rel" "$f"
+  done
+  cat > "$OUT/R/lib/R/etc/ldpaths" <<'LDP'
+## OncoMOSAIC: bundled libraries are found through RPATH; leave the caller's LD_LIBRARY_PATH untouched.
+: ${JAVA_HOME=}
+: ${R_JAVA_LD_LIBRARY_PATH=}
+R_LD_LIBRARY_PATH="${LD_LIBRARY_PATH}"
+LDP
 fi
 # GRCh38 probe manifests and masks
 mkdir -p "$OUT/share/infinium"
