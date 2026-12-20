@@ -10,12 +10,22 @@ BROAD=https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0
 SOMATIC=https://storage.googleapis.com/gatk-best-practices/somatic-hg38
 CLINVAR=https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz
 mkdir -p "$OUT/$PACK"; cd "$OUT"
-get() { curl -fL --retry 10 --retry-delay 5 --retry-all-errors -C - -o "$2" "$1"; }
+get() {  # resumable download, up to 40 attempts (servers drop long TLS connections)
+  local i
+  for i in $(seq 40); do
+    curl -fL --connect-timeout 30 --speed-time 120 --speed-limit 1024 -C - -o "$2" "$1" && return 0
+    echo "retry $i for $1"; sleep $((i < 6 ? i * 5 : 30))
+  done
+  return 1
+}
 stream() { curl -fsSL --retry 10 --retry-all-errors "$1"; }
 CHROMS=$(printf 'chr%s,' {1..22} X Y M); CHROMS=${CHROMS%,}
 
 genome() {   # fetch GENCODE primary assembly as plain FASTA (shared input)
-  [ -f GRCh38.fa ] || stream $EBI/GRCh38.primary_assembly.genome.fa.gz | gzip -dc > GRCh38.fa
+  if [ ! -f GRCh38.fa ]; then
+    get $EBI/GRCh38.primary_assembly.genome.fa.gz GRCh38.fa.gz
+    gzip -t GRCh38.fa.gz && gzip -dc GRCh38.fa.gz > GRCh38.fa && rm GRCh38.fa.gz
+  fi
   [ -f GRCh38.fa.fai ] || samtools faidx GRCh38.fa
 }
 
@@ -51,11 +61,12 @@ knownsites)
   slim() {
     local drop="INFO,FORMAT"
     [ -n "$4" ] && drop="^$(echo "$4" | sed 's/[^,]*/INFO\/&/g'),FORMAT"
-    stream "$1" | $3 | bcftools view -G -Ou - | bcftools annotate -x "$drop" -Ou - \
+    local src="src_$2"; get "$1" "$src"
+    cat "$src" | $3 | bcftools view -G -Ou - | bcftools annotate -x "$drop" -Ou - \
       | bcftools view -t "$CHROMS" -Ou - | bcftools reheader --fai GRCh38.fa.fai - \
       | bcftools sort -m 2G -T sorttmp -Oz -o "$d/$2" -
     bcftools index -t "$d/$2"
-    rm -rf sorttmp
+    rm -rf sorttmp "$src"
   }
   slim $BROAD/Homo_sapiens_assembly38.dbsnp138.vcf      dbsnp138.sites.vcf.gz        plain ""
   slim $BROAD/Mills_and_1000G_gold_standard.indels.hg38.vcf.gz mills_1000g.indels.vcf.gz gz ""
