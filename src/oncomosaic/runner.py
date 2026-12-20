@@ -50,6 +50,7 @@ class Runner:
 
     def run(self) -> None:
         finished: set[str] = set()
+        log.info("plan %d tasks", len(self.tasks))
         for t in self.tasks:
             if self._done(t):
                 log.info("skip (done) %s", t.name)

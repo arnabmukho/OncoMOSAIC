@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from . import __version__, samplesheet
 from .config import load_config
 from .reference import Reference
+from .gui_graph import PipelineGraph
+from .gui_widgets import Legend, StatTile
 
 COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
 
@@ -245,14 +247,11 @@ class Main(QMainWindow):
                                     "patient automatically, and a tumor without a normal is analysed tumor-only.")
         dz = DropZone(); dz.dropped.connect(self.add_paths); v.addWidget(dz)
 
-        stats = QHBoxLayout(); self.stat = {}
-        for key, name, col in (("DNA", "DNA libraries", DNA), ("RNA", "RNA libraries", RNA),
-                               ("METH", "Methylation arrays", METH), ("PAIRS", "Tumor/normal pairs", TUMOR)):
-            f = QFrame(); f.setObjectName("stat"); f.setStyleSheet(f"#stat {{ border-top: 4px solid {col}; }}")
-            fv = QVBoxLayout(f); fv.setContentsMargins(16, 10, 16, 12)
-            n = label("0", "statnum"); n.setStyleSheet(f"color: {col};")
-            fv.addWidget(n); fv.addWidget(label(name, "hint"))
-            stats.addWidget(f); self.stat[key] = n
+        stats = QHBoxLayout(); stats.setSpacing(14); self.stat = {}
+        for key, mono, name, col in (("DNA", "DNA", "DNA libraries", DNA), ("RNA", "RNA", "RNA libraries", RNA),
+                                     ("METH", "CH₃", "Methylation arrays", METH),
+                                     ("PAIRS", "T|N", "Tumor / normal pairs", TUMOR)):
+            t = StatTile(mono, name, col); stats.addWidget(t); self.stat[key] = t
         v.addLayout(stats)
 
         bar = QHBoxLayout()
@@ -296,8 +295,8 @@ class Main(QMainWindow):
             key = ((p.text() if p else ""), assay)
             if assay in ("WES", "WGS", "TARGETED"):
                 (tumors if typ == "tumor" else normals).add(key)
-        self.stat["DNA"].setText(str(dna)); self.stat["RNA"].setText(str(rna))
-        self.stat["METH"].setText(str(meth)); self.stat["PAIRS"].setText(str(len(tumors & normals)))
+        self.stat["DNA"].setValue(dna); self.stat["RNA"].setValue(rna)
+        self.stat["METH"].setValue(meth); self.stat["PAIRS"].setValue(len(tumors & normals))
         self.table.blockSignals(False)
 
     def add_row(self, values=None):
@@ -487,10 +486,16 @@ class Main(QMainWindow):
         self.status = label("Ready.", "subtitle"); top.addWidget(self.status)
         v.addLayout(top)
         self.progress = QProgressBar(); self.progress.setFixedHeight(10); v.addWidget(self.progress)
+        f, l = card()
+        hl = QHBoxLayout(); hl.addWidget(label("Pipeline", "cardtitle")); hl.addStretch(); hl.addWidget(Legend())
+        l.addLayout(hl)
+        l.addWidget(label("Drag steps to rearrange · Ctrl + scroll to zoom · double-click the canvas to reset", "hint"))
+        self.pmap = PipelineGraph(); l.addWidget(self.pmap)
+        v.addWidget(f)
         split = QHBoxLayout(); split.setSpacing(16)
         self.steps = QListWidget(); self.steps.setObjectName("steps"); self.steps.setFixedWidth(330)
         self.log = QPlainTextEdit(); self.log.setObjectName("console"); self.log.setReadOnly(True)
-        self.log.setMinimumHeight(430)
+        self.log.setMinimumHeight(260)
         split.addWidget(self.steps); split.addWidget(self.log, 1)
         v.addLayout(split, 1)
         return w
@@ -499,6 +504,14 @@ class Main(QMainWindow):
         if self.proc:
             return
         self.log.clear(); self.steps.clear(); self.progress.setValue(0); self.total_steps = 0
+        self.planned = 0; self.finished_steps = 0
+        lanes, smap = set(), {}
+        for r in range(self.table.rowCount()):
+            a = (self.table.item(r, 3).text() if self.table.item(r, 3) else "").upper()
+            ln = "DNA" if a in ("WES", "WGS", "TARGETED") else "RNA" if a == "RNA" else "METH" if a.startswith("METH") else None
+            if ln:
+                lanes.add(ln); smap[self.table.item(r, 0).text().strip()] = ln
+        self.pmap.reset(lanes, smap)
         self.proc = QProcess(self); self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read); self.proc.finished.connect(self._done)
         cmd = cli_command() + args
@@ -533,12 +546,17 @@ class Main(QMainWindow):
         chunk = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
         self.log.moveCursor(QTextCursor.End); self.log.insertPlainText(chunk); self.log.moveCursor(QTextCursor.End)
         for line in chunk.splitlines():
+            m = re.search(r"INFO plan (\d+) tasks", line)
+            if m:
+                self.planned = int(m.group(1))
             m = re.search(r"INFO (run|skip \(done\)) (\S+)", line)
             if m:
                 done = m.group(1) != "run"
                 self._step(m.group(2).replace("_", " "), MUTED if done else INK, "✓" if done else "●")
+                self.pmap.task_started(m.group(2), already_done=done)
                 self.total_steps += 1
-                self.progress.setValue(min(99, self.progress.value() + max(1, 100 // max(10, self.total_steps + 8))))
+                if self.planned:
+                    self.progress.setValue(int(100 * (self.total_steps - (0 if done else 1)) / self.planned))
             elif "installing reference pack" in line or "known sites ready" in line:
                 self._step(line.split("INFO", 1)[-1].strip(), METH, "⛁")
 
@@ -547,6 +565,7 @@ class Main(QMainWindow):
         self.progress.setValue(100 if ok else self.progress.value())
         self.status.setText("Finished. Results are in the results folder." if ok else f"Stopped (exit code {code}). See the log.")
         self._step("finished" if ok else "stopped", NORMAL if ok else TUMOR, "★" if ok else "✕")
+        self.pmap.finished(ok)
         self.proc = None; self.stop_btn.setEnabled(False)
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(True)
