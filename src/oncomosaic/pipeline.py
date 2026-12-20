@@ -35,5 +35,5 @@ def build(sheet: Samplesheet, cfg: dict, ref: Reference, out: Path, dry_run: boo
 
     meth = sheet.by_assay(*METH_ASSAYS)
     if meth:
-        methylation.add(r, meth, cfg, out)
+        methylation.add(r, meth, cfg, out, anno_lib=ref.root / "methanno" / "library")
     return r

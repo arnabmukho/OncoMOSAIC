@@ -30,7 +30,7 @@ jobs:
           python3.12 packaging/app/make_icon.py
           python3.12 -m PyInstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools
-      - run: bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+      - run: ANNO_OUT="$PWD/build/methanno" bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
       - name: self-check in the build container
         run: |
           dist/OncoMOSAIC/oncomosaic-cli check
@@ -64,7 +64,7 @@ jobs:
           python packaging/app/make_icon.py
           pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - shell: msys2 {0}
-        run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+        run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && ANNO_OUT="$PWD/build/methanno" bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
       - shell: pwsh
         run: |
           dist\OncoMOSAIC\oncomosaic-cli.exe check

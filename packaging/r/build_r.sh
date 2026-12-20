@@ -99,6 +99,20 @@ RPS
 R_LD_LIBRARY_PATH="${LD_LIBRARY_PATH}"
 LDP
 fi
+# ---- size: keep only what is needed at run time ----
+LIBDIR=$([ $WIN = 1 ] && echo "$OUT/R/library" || echo "$OUT/R/lib/R/library")
+# 1) Illumina hg19/EPICv2 annotation packages (~0.5 GB) are only used by Funnorm/quantile normalisation:
+#    they become the optional 'methanno' reference pack, downloaded on demand.
+ANNO="${ANNO_OUT:-$OUT/../methanno}"; mkdir -p "$ANNO/library"
+for p in "$LIBDIR"/IlluminaHumanMethylation*anno*; do [ -d "$p" ] && rm -rf "$ANNO/library/$(basename "$p")" && mv "$p" "$ANNO/library/"; done
+# 2) documentation, headers, tests, static libraries and header-only packages
+for p in "$LIBDIR"/*; do
+  rm -rf "$p"/{doc,help,html,include,tests,unitTests,demo,examples,extdata/*.pdf} 2>/dev/null || true
+  find "$p" -name '*.a' -delete 2>/dev/null || true
+done
+rm -rf "$LIBDIR"/BH
+[ $WIN = 1 ] && rm -rf "$OUT/R"/{doc,Tcl,tests,include} || rm -rf "$OUT/R/lib/R"/{doc,include,tests}
+du -sh "$OUT/R" "$ANNO" 2>/dev/null || true
 # GRCh38 probe manifests and masks
 mkdir -p "$OUT/share/infinium"
 for a in HM450 EPIC EPICv2; do for k in manifest mask; do

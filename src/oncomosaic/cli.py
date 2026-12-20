@@ -84,7 +84,8 @@ def main(argv: list[str] | None = None) -> int:
                           "another results folder, or pass --ignore-disk-check.", out, need, have)
             return 2
         bed = cfg.get("targets_bed")
-        packs = reference.packs_for(assays, whole_genome_known_sites=not bed)
+        packs = reference.packs_for(assays, whole_genome_known_sites=not bed,
+                                    funnorm=cfg["methylation"]["normalization"] in ("funnorm", "quantile"))
         reference.install(packs)
         if bed and assays & {"WES", "WGS", "TARGETED"}:
             reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))

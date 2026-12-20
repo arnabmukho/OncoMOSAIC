@@ -22,3 +22,7 @@ md5sum "$W/out/beta_values.tsv" | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null
 md5sum "$W/out/m_values.tsv" | cut -d' ' -f1 | tee -a "${CHECKSUMS:-/dev/null}" | sed 's/^/m_values  /'
 echo R_SMOKE_OK
 [ -n "${BETA_COPY:-}" ] && cp "$W/out/beta_values.tsv" "$BETA_COPY"
+# Funnorm with the optional 'methanno' annotation library (shipped as a separate reference pack)
+RF "$(P "$ROOT/src/oncomosaic/rscripts/methylation.R")" \
+  "$(P "$W/sheet.tsv")" "$(P "$W/out_fn")" funnorm 0.01 0.1 true false 42 "$(P "$T/share/infinium")" "$(P "$T/../methanno/library")"
+grep -E "normalisation|probes_kept" "$W/out_fn/summary.txt"

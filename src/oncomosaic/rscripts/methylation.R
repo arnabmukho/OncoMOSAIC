@@ -5,6 +5,8 @@ sheet <- fread(args[1]); outdir <- args[2]; norm <- args[3]
 detp <- as.numeric(args[4]); maxfail <- as.numeric(args[5])
 apply_mask <- args[6] == "true"; drop_xy <- args[7] == "true"; seed <- as.integer(args[8])
 infinium <- args[9]   # directory with <ARRAY>.hg38.manifest.tsv.gz and <ARRAY>.hg38.mask.tsv.gz
+anno_lib <- if (length(args) >= 10) args[10] else ""   # optional: annotation packages needed by Funnorm
+if (nzchar(anno_lib) && dir.exists(anno_lib)) .libPaths(c(anno_lib, .libPaths()))
 set.seed(seed)
 dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
 

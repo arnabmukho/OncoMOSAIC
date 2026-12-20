@@ -1,4 +1,5 @@
 name: r-runtime
+permissions: {contents: write}
 on:
   workflow_dispatch:
   push:
@@ -13,6 +14,13 @@ jobs:
       - name: simulate a minimal distribution (no /usr/bin/which)
         run: sudo mv /usr/bin/which /usr/bin/which.hidden
       - run: CHECKSUMS="$PWD/r-checksums-linux.txt" BETA_COPY="$PWD/beta-linux.tsv" bash packaging/r/smoke_r.sh dist/tools
+      - name: publish the optional Funnorm annotation pack (platform-independent R data packages)
+        if: github.event_name == 'workflow_dispatch'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir -p packwork && cp -r dist/methanno packwork/methanno
+          pip install --quiet pyyaml >/dev/null 2>&1 || true
+          bash packaging/reference/publish.sh methanno packwork reference-GRCh38-gencode50
       - run: tar -C dist -czf r-runtime-linux-x64.tar.gz tools
       - uses: actions/upload-artifact@v4
         with: {name: r-runtime-linux-x64, path: r-runtime-linux-x64.tar.gz}

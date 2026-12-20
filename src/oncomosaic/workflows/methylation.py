@@ -9,7 +9,7 @@ from ..runner import Runner, Task
 from ..tools import infinium_dir, rscript
 
 
-def add(r: Runner, samples: list, cfg: dict, out: Path) -> None:
+def add(r: Runner, samples: list, cfg: dict, out: Path, anno_lib: Path | None = None) -> None:
     by_array: dict[str, list] = {}
     for s in samples:
         by_array.setdefault(s.assay, []).append(s)
@@ -31,4 +31,4 @@ def add(r: Runner, samples: list, cfg: dict, out: Path) -> None:
             write_sheet,
             [*rscript(script), sheet, d, m["normalization"], m["detection_p"],
              m["max_failed_fraction"], str(m["mask_probes"]).lower(),
-             str(m["drop_xy_probes"]).lower(), cfg["seed"], infinium_dir()]]))
+             str(m["drop_xy_probes"]).lower(), cfg["seed"], infinium_dir(), anno_lib or ""]]))
