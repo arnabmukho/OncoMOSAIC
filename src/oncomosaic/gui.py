@@ -24,6 +24,7 @@ from . import __version__, samplesheet
 from .config import load_config
 from .reference import Reference
 from .gui_graph import PipelineGraph
+from .samplesheet import normalise_assay
 from .gui_widgets import AuroraSidebar, GlowCard, Legend, StatTile
 
 COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
@@ -34,7 +35,7 @@ TEXT, MUTED = "#22252b", "#7a7468"
 DNA, RNA, METH = "#3a9bdc", "#8f63e8", "#e0a526"
 TUMOR, NORMAL, ACCENT = "#e4572e", "#2a9d8f", "#e4572e"
 LAYER = {"WES": DNA, "WGS": DNA, "TARGETED": DNA, "RNA": RNA,
-         "METH450K": METH, "METHEPIC": METH, "METHEPICV2": METH}
+         "METH450K": METH, "METHEPIC": METH, "METHEPICV2": METH, "METH": METH}
 
 QSS = f"""
 * {{ font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif; font-size: 10pt; color: {TEXT}; }}
@@ -266,8 +267,8 @@ class Main(QMainWindow):
         self.table = QTableWidget(0, len(COLS)); self.table.setHorizontalHeaderLabels(
             ["Sample", "Patient", "Type", "Assay", "FASTQ R1", "FASTQ R2", "IDAT prefix"])
         hh = self.table.horizontalHeader()
-        for c in range(4):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        for c, cw in enumerate((125, 85, 70, 80)):
+            hh.setSectionResizeMode(c, QHeaderView.Interactive); self.table.setColumnWidth(c, cw)
         for c in range(4, 7):
             hh.setSectionResizeMode(c, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
@@ -285,12 +286,12 @@ class Main(QMainWindow):
         tumors, normals = set(), set()
         for r in range(self.table.rowCount()):
             t = self.table.item(r, 2); a = self.table.item(r, 3); p = self.table.item(r, 1)
-            typ = (t.text() if t else "").strip().lower(); assay = (a.text() if a else "").strip().upper()
+            typ = (t.text() if t else "").strip().lower(); assay = normalise_assay(a.text() if a else "")
             if t:
                 t.setForeground(QColor(TUMOR if typ == "tumor" else NORMAL if typ == "normal" else MUTED))
                 t.setFont(QFont(t.font().family(), -1, QFont.DemiBold))
             if a:
-                a.setForeground(QColor(LAYER.get(assay, MUTED))); a.setFont(QFont(a.font().family(), -1, QFont.DemiBold))
+                a.setForeground(QColor(LAYER.get("METH" if assay.startswith("METH") else assay, MUTED))); a.setFont(QFont(a.font().family(), -1, QFont.DemiBold))
             dna += assay in ("WES", "WGS", "TARGETED"); rna += assay == "RNA"; meth += assay.startswith("METH")
             key = ((p.text() if p else ""), assay)
             if assay in ("WES", "WGS", "TARGETED"):

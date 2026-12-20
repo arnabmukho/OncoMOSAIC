@@ -8,6 +8,14 @@ from pathlib import Path
 ASSAYS = {"WES", "WGS", "TARGETED", "RNA", "METH450K", "METHEPIC", "METHEPICV2"}
 DNA_ASSAYS = {"WES", "WGS", "TARGETED"}
 METH_ASSAYS = {"METH450K", "METHEPIC", "METHEPICV2"}
+# Friendly spellings accepted in samplesheets and the GUI
+ASSAY_ALIASES = {"450K": "METH450K", "HM450": "METH450K", "EPIC": "METHEPIC", "850K": "METHEPIC",
+                 "EPICV2": "METHEPICV2", "EPIC2": "METHEPICV2", "RNASEQ": "RNA", "PANEL": "TARGETED"}
+
+
+def normalise_assay(a: str) -> str:
+    a = a.strip().upper().replace("-", "").replace("_", "")
+    return ASSAY_ALIASES.get(a, a)
 TYPES = {"tumor", "normal"}
 REQUIRED = ("sample", "patient", "type", "assay")
 
@@ -75,7 +83,7 @@ def load(path: str | Path, check_files: bool = True) -> Samplesheet:
             continue
         s = Sample(
             sample=r["sample"], patient=r["patient"],
-            type=r["type"].lower(), assay=r["assay"].upper(),
+            type=r["type"].lower(), assay=normalise_assay(r["assay"]),
             fastq_1=_path(r.get("fastq_1", ""), base),
             fastq_2=_path(r.get("fastq_2", ""), base),
             idat_prefix=_path(r.get("idat_prefix", ""), base),

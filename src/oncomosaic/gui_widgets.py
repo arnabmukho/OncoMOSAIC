@@ -63,7 +63,7 @@ class StatTile(QWidget):
         p.setFont(f); p.setPen(QColor("white")); p.drawText(badge, Qt.AlignCenter, self.mono)
         # value + caption
         x = badge.right() + 16
-        f = QFont("Georgia"); f.setPointSize(22); p.setFont(f); p.setPen(tint(self.colour, -0.0).darker(135))
+        f = QFont("Segoe UI"); f.setPointSize(22); f.setWeight(QFont.DemiBold); p.setFont(f); p.setPen(tint(self.colour, -0.0).darker(135))
         p.drawText(QRectF(x, r.top() + 10, r.width() - x, 42), Qt.AlignLeft | Qt.AlignVCenter, str(self.value))
         f = QFont(self.font()); f.setPointSizeF(9); p.setFont(f); p.setPen(QColor("#6f685b"))
         p.drawText(QRectF(x, r.top() + 50, r.width() - x, 26), Qt.AlignLeft | Qt.AlignVCenter, self.caption)
