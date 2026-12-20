@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Package a built pack into release assets (<2 GB each) and write manifest-<pack>.json.
+set -euo pipefail
+PACK=${1:?pack}; OUT=${2:?outdir}; TAG=${3:?release tag}
+cd "$OUT"; mkdir -p assets; A=assets
+CHR=$(printf 'chr%s ' {1..22} X Y M)
+if [ "$PACK" = knownsites ]; then
+  # one asset per resource per chromosome => region slicing over HTTP and partial downloads
+  for f in knownsites/*.vcf.gz; do
+    n=$(basename "$f" .vcf.gz)
+    for c in $CHR; do
+      bcftools view -r "$c" -Oz -o "$A/ks.$n.$c.vcf.gz" "$f"
+      bcftools index -t "$A/ks.$n.$c.vcf.gz"
+    done
+  done
+else
+  tar -cf - -C "$PACK" . | split -b 1900m -d -a 2 - "$A/$PACK.tar.part"
+fi
+python3 - "$PACK" "$A" > "manifest-$PACK.json" <<'PY'
+import hashlib, json, os, sys
+pack, d = sys.argv[1], sys.argv[2]
+files = []
+for n in sorted(os.listdir(d)):
+    h = hashlib.sha256()
+    with open(os.path.join(d, n), "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 22), b""): h.update(b)
+    files.append({"name": n, "size": os.path.getsize(os.path.join(d, n)), "sha256": h.hexdigest()})
+print(json.dumps({"pack": pack, "kind": "vcf-per-chrom" if pack == "knownsites" else "tar-parts", "files": files}, indent=1))
+PY
+cp "manifest-$PACK.json" "$A/"
+gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Reference bundle: GRCh38 + GENCODE v50" \
+  --notes "Reference data used by OncoMOSAIC. Installed automatically by the app on first run; no manual download needed." --prerelease
+gh release upload "$TAG" "$A"/* --clobber

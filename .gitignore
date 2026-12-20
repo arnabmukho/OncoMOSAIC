@@ -3,10 +3,10 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
-results/
-work/
-reference/
-test_data/
+/results/
+/work/
+/reference/
+/test_data/
 *.bam
 *.fastq.gz
 *.vcf.gz
