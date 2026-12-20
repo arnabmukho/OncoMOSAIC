@@ -9,7 +9,7 @@ if [ $WIN = 1 ]; then
   curl -fsSL --retry 5 -o "$W/r.exe" https://cran.r-project.org/bin/windows/base/old/$R_VER/R-$R_VER-win.exe
   "$W/r.exe" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //NOICONS //DIR="$(cygpath -w "$OUT/R")" //COMPONENTS=main,x64
   for i in $(seq 60); do [ -f "$OUT/R/bin/x64/R.exe" ] && break; sleep 5; done
-  R="$OUT/R/bin/x64/Rscript.exe"; REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=binary
+  R="$OUT/R/bin/x64/Rscript.exe"; REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=both
 else
   curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
   dpkg-deb -x "$W/r.deb" "$W/x"
@@ -20,8 +20,9 @@ else
   export R_HOME="$OUT/R/lib/R"; export LD_LIBRARY_PATH="$R_HOME/lib"
   R="$R_HOME/bin/Rscript"; REPO="https://packagemanager.posit.co/cran/__linux__/jammy/$SNAP"; TYPE=source
 fi
-"$R" -e "
-options(repos=c(CRAN='$REPO'), BioC_mirror='https://packagemanager.posit.co/bioconductor/$SNAP', Ncpus=4)
+"$R" -e "options(install.packages.compile.from.source='always')
+
+options(repos=c(CRAN='$REPO'), Ncpus=4)
 lib <- .Library
 install.packages(c('BiocManager','data.table'), lib=lib, type='$TYPE')
 BiocManager::install(version='$BIOC', ask=FALSE, update=FALSE, lib=lib)
