@@ -49,6 +49,14 @@ if [ $WIN = 0 ]; then
            -e "s|/opt/R/$R_VER/lib/R|\${R_HOME_DIR}|g" "$f"
   done
   sed -i "s|/opt/R/$R_VER/lib/R|\${R_HOME}|g" "$RH/etc/Renviron" "$RH/etc/ldpaths"
+  # Use R's own reference BLAS (some R packages re-point libRblas.so at the system OpenBLAS): this keeps
+  # the bundle self-contained and gives the same numbers as the Windows build.
+  [ -f "$RH/lib/libRblas.so.keep" ] && cp --remove-destination "$RH/lib/libRblas.so.keep" "$RH/lib/libRblas.so"
+  # Any symlink that escapes the bundle is replaced by the file it points to.
+  find "$OUT/R" -type l | while read -r l; do t=$(readlink -f "$l" || true)
+    case "$t" in "$OUT"/*) ;; *) [ -e "$t" ] && cp --remove-destination -L "$t" "$l" ;; esac; done
+  # sed lives in /usr/bin or /bin depending on the distribution
+  sed -i 's|^SED=/usr/bin/sed|SED=sed|' "$RH/bin/R"
   rm -f "$OUT/R/bin/R"; ln -s ../lib/R/bin/R "$OUT/R/bin/R"
   $SUDO rm -rf /opt/R/$R_VER                   # prove the bundle does not depend on the build prefix
 fi
