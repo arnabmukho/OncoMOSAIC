@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include "sys/resource.h"
 #include "sys/mman.h"
@@ -29,6 +30,8 @@ int getrusage(int who, struct rusage *r) {
     r->ru_maxrss = GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc) ? (long)(pmc.PeakWorkingSetSize / 1024) : 0;
     return 0;
 }
+int getrlimit(int res, struct rlimit *r) { (void)res; r->rlim_cur = r->rlim_max = 8192; return 0; } /* CRT stream limit raised via _setmaxstdio */
+int setrlimit(int res, const struct rlimit *r) { (void)res; _setmaxstdio(r->rlim_cur > 8192 ? 8192 : (int)r->rlim_cur); return 0; }
 /* Shared-memory index (bwa shm) and command pipes are not supported on Windows. */
 void *mmap(void *a, size_t l, int p, int f, int fd, off_t o) { (void)a;(void)l;(void)p;(void)f;(void)fd;(void)o; errno = ENOSYS; return MAP_FAILED; }
 int munmap(void *a, size_t l) { (void)a;(void)l; return 0; }

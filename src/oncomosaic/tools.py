@@ -17,7 +17,11 @@ def app_root() -> Path:
 
 
 def bundle_dir() -> Path:
-    return Path(os.environ.get("ONCOMOSAIC_TOOLS", app_root() / "tools"))
+    if os.environ.get("ONCOMOSAIC_TOOLS"):
+        return Path(os.environ["ONCOMOSAIC_TOOLS"])
+    if getattr(sys, "frozen", False):                # tools/ sits next to the executables
+        return Path(sys.executable).resolve().parent / "tools"
+    return app_root() / "tools"
 
 
 ALIASES = {"hisat2": "hisat2-align-s", "hisat2-build": "hisat2-build-s"}

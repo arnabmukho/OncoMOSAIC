@@ -43,6 +43,20 @@ fetch "https://github.com/DaehwanKimLab/hisat2/archive/refs/tags/v$HISAT2.tar.gz
 [ -d "hisat2-$HISAT2" ] || { tar xzf "hisat2-$HISAT2.tar.gz" --exclude="hisat2-$HISAT2/evaluation" --exclude="*.py"; apply_patch hisat2-$HISAT2 hisat2; }
 (cd hisat2-$HISAT2 && make -k -j$J hisat2-align-s hisat2-build-s && cp hisat2-align-s$EXE hisat2-build-s$EXE "$OUT/bin/")
 
+# featureCounts (Subread)
+fetch "https://sourceforge.net/projects/subread/files/subread-$SUBREAD/subread-$SUBREAD-source.tar.gz/download" "subread-$SUBREAD.tar.gz"
+[ -d "subread-$SUBREAD-source" ] || tar xzf "subread-$SUBREAD.tar.gz"
+if [ $WIN = 1 ]; then
+  cp -r "$HERE/compat" subread-$SUBREAD-source/src/
+  gcc -O2 -c "$HERE/compat/compat.c" -o subread-$SUBREAD-source/src/compat/compat.o -I"$HERE/compat"
+  (cd subread-$SUBREAD-source/src && make -k -j$J -f Makefile.Linux featureCounts \
+     CC_EXEC="gcc -Icompat -include compat/compat.h" \
+     LDFLAGS="-pthread -lz -lm -O3 -DMAKE_FOR_EXON -D MAKE_STANDALONE compat/compat.o -lpsapi -lws2_32 -liphlpapi")
+else
+  (cd subread-$SUBREAD-source/src && make -j$J -f Makefile.Linux featureCounts)
+fi
+cp subread-$SUBREAD-source/src/featureCounts$EXE "$OUT/bin/" 2>/dev/null || cp subread-$SUBREAD-source/bin/featureCounts$EXE "$OUT/bin/"
+
 # Java tools (platform-independent jars)
 fetch "https://github.com/broadinstitute/gatk/releases/download/$GATK/gatk-$GATK.zip" gatk.zip
 unzip -oq gatk.zip && cp gatk-$GATK/gatk-package-$GATK-local.jar "$OUT/share/gatk-package-local.jar"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OncoMOSAIC
+Comment=Unified multi-omics cancer analysis (WES, WGS, RNA-seq, methylation arrays)
+Exec=OncoMOSAIC
+Icon=oncomosaic
+Categories=Science;Biology;
+Terminal=false
