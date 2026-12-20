@@ -8,6 +8,31 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+import ssl
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """System CA store plus the bundled Mozilla CA file (frozen apps on some
+    distros cannot locate the system store)."""
+    ctx = ssl.create_default_context()
+    try:
+        from .tools import bundle_dir
+        ca = bundle_dir() / "share" / "cacert.pem"
+        if ca.is_file():
+            ctx.load_verify_locations(cafile=str(ca))
+    except Exception:  # pragma: no cover
+        pass
+    return ctx
+
+
+_CTX = None
+
+
+def _ctx() -> ssl.SSLContext:
+    global _CTX
+    if _CTX is None:
+        _CTX = _ssl_context()
+    return _CTX
 
 log = logging.getLogger("oncomosaic")
 UA = "OncoMOSAIC-downloader"
@@ -41,7 +66,7 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None, size: int | 
             part.unlink(); have = 0
         req = urllib.request.Request(url, headers={"User-Agent": UA, **({"Range": f"bytes={have}-"} if have else {})})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ctx()) as r:
                 if have and r.status != 206:          # server ignored Range: restart
                     have = 0
                 total = have + int(r.headers.get("Content-Length") or 0)
@@ -77,7 +102,7 @@ def get_json(url: str, data: bytes | None = None, headers: dict | None = None):
     for attempt in range(RETRIES):
         try:
             req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ctx()) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (400, 401, 403, 404):
