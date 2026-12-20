@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, pipeline, samplesheet
 from .config import free_space_gb, load_config
-from .reference import Reference, download
+from .reference import Reference
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--threads", type=int)
     run.add_argument("--memory", type=int, help="max memory in GB")
     run.add_argument("--reference", help="reference bundle directory")
+    run.add_argument("--online-annotation", action="store_true", help="enrich variants via MyVariant.info")
     run.add_argument("--keep-intermediates", action="store_true")
     run.add_argument("--dry-run", action="store_true", help="print commands without running")
 
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ref = sub.add_parser("reference", help="install the GRCh38 + GENCODE reference bundle")
     ref.add_argument("--dir")
+    ref.add_argument("--packs", default="core,bwa,hisat2,knownsites")
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "reference":
         cfg = load_config()
-        download(Reference(cfg, a.dir))
+        Reference(cfg, a.dir).install(a.packs.split(","))
         return 0
 
     over = {}
@@ -55,14 +57,18 @@ def main(argv: list[str] | None = None) -> int:
     if a.threads: over["threads"] = a.threads
     if a.memory: over["max_memory_gb"] = a.memory
     if a.keep_intermediates: over["keep_intermediates"] = True
+    if a.online_annotation: over["annotation"] = {"online": True}
     cfg = load_config(a.config, over)
     sheet = samplesheet.load(a.samplesheet, check_files=not a.dry_run)
     out = Path(a.outdir).resolve()
     reference = Reference(cfg, a.reference)
     if not a.dry_run:
-        if not reference.installed():
-            logging.info("reference bundle not found; installing to %s", reference.root)
-            download(reference)
+        assays = {x.assay for x in sheet.samples}
+        bed = cfg.get("targets_bed")
+        packs = reference.packs_for(assays, whole_genome_known_sites=not bed)
+        reference.install(packs)
+        if bed and assays & {"WES", "WGS", "TARGETED"}:
+            reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))
         need, have = pipeline.estimate_disk(sheet), free_space_gb(out)
         if have < need:
             logging.warning("free space %.0f GB < estimated peak %.0f GB", have, need)

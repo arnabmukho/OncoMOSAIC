@@ -1,0 +1,146 @@
+"""Variant annotation: offline consequences (bcftools csq + GENCODE), ClinVar, gnomAD AF,
+optional online enrichment (MyVariant.info batch API, cached, retried), flat TSV report."""
+from __future__ import annotations
+
+import csv
+import gzip
+import json
+import logging
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+
+from .download import get_json
+from .tools import find
+
+log = logging.getLogger("oncomosaic")
+
+
+def gencode_to_csq_gff(src: Path, dest: Path) -> Path:
+    """Convert GENCODE GFF3 to the Ensembl-style GFF3 layout bcftools csq expects."""
+    if dest.exists():
+        return dest
+    attrs = lambda col: dict(kv.split("=", 1) for kv in col.strip().split(";") if "=" in kv)
+    tx_cds: dict[str, list[int]] = defaultdict(list)
+    lines = []
+    with gzip.open(src, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.rstrip("\n").split("\t")
+            if len(f) != 9:
+                continue
+            lines.append(f)
+            if f[2] == "CDS":
+                tx_cds[attrs(f[8])["Parent"]] += [int(f[3]), int(f[4])]
+    tmp = dest.with_suffix(".tmp")
+    with gzip.open(tmp, "wt") as out:
+        out.write("##gff-version 3\n")
+        for f in lines:
+            a, t = attrs(f[8]), f[2]
+            if t == "gene":
+                col = f"ID=gene:{a['gene_id']};Name={a.get('gene_name', a['gene_id'])};biotype={a.get('gene_type', '')}"
+            elif t == "transcript":
+                col = f"ID=transcript:{a['transcript_id']};Parent=gene:{a['gene_id']};Name={a.get('transcript_name', '')};biotype={a.get('transcript_type', '')}"
+                if "Ensembl_canonical" in a.get("tag", ""):
+                    col += ";tag=Ensembl_canonical"
+            elif t in ("exon", "CDS", "UTR"):
+                if t == "UTR":
+                    cds = tx_cds.get(a["Parent"])
+                    if not cds:
+                        continue
+                    upstream = int(f[4]) < min(cds) if f[6] == "+" else int(f[3]) > max(cds)
+                    t = "five_prime_UTR" if upstream else "three_prime_UTR"
+                col = f"Parent=transcript:{a['Parent']}"
+            else:
+                continue
+            out.write("\t".join(f[:2] + [t] + f[3:8] + [col]) + "\n")
+    tmp.replace(dest)
+    return dest
+
+
+def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
+    bcf = find("bcftools")
+    gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
+    tmp1 = out_vcf.with_suffix(".csq.vcf.gz")
+    subprocess.run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "--force",
+                    "-Oz", "-o", str(tmp1), str(vcf)], check=True)
+    subprocess.run([bcf, "index", "-t", "-f", str(tmp1)], check=True)
+    cur = tmp1
+    for key, cols in (("clinvar", "INFO/CLNSIG,INFO/CLNDN,INFO/CLNREVSTAT"),
+                      ("gnomad", "INFO/gnomAD_AF:=INFO/AF")):
+        src = ref.known(key)
+        if not src.exists():
+            continue
+        nxt = out_vcf.with_suffix(f".{key}.vcf.gz")
+        hdr = out_vcf.with_suffix(".hdr")
+        hdr.write_text('##INFO=<ID=gnomAD_AF,Number=A,Type=Float,Description="gnomAD allele frequency">\n')
+        cmd = [bcf, "annotate", "-a", str(src), "-c", cols, "-Oz", "-o", str(nxt), str(cur)]
+        if key == "gnomad":
+            cmd[2:2] = ["-h", str(hdr)]
+        subprocess.run(cmd, check=True)
+        subprocess.run([bcf, "index", "-t", "-f", str(nxt)], check=True)
+        if cur != tmp1:
+            cur.unlink(); Path(str(cur) + ".tbi").unlink(missing_ok=True)
+        cur = nxt
+        hdr.unlink(missing_ok=True)
+    cur.replace(out_vcf)
+    Path(str(cur) + ".tbi").replace(Path(str(out_vcf) + ".tbi"))
+    if tmp1.exists() and tmp1 != cur:
+        tmp1.unlink(); Path(str(tmp1) + ".tbi").unlink(missing_ok=True)
+    return out_vcf
+
+
+def report(vcf: Path, tsv: Path, online: bool = False, cache: Path | None = None, max_online: int = 5000) -> Path:
+    """Flatten an annotated VCF into a per-variant table (PASS records)."""
+    bcf = find("bcftools")
+    fmt = "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%INFO/BCSQ\t%INFO/CLNSIG\t%INFO/CLNDN\t%INFO/gnomAD_AF[\t%SAMPLE=%GT:%AD:%DP]\n"
+    q = subprocess.run([bcf, "query", "-f", fmt, "-i", 'FILTER="PASS" || FILTER="."', str(vcf)],
+                       capture_output=True, text=True, check=True).stdout.splitlines()
+    rows = []
+    for line in q:
+        f = line.split("\t")
+        csq = f[5].split(",")[0].split("|") if f[5] not in (".", "") else []
+        rows.append({"chrom": f[0], "pos": f[1], "ref": f[2], "alt": f[3], "filter": f[4],
+                     "consequence": csq[0] if csq else "", "gene": csq[1] if len(csq) > 1 else "",
+                     "transcript": csq[2] if len(csq) > 2 else "", "aa_change": csq[5] if len(csq) > 5 else "",
+                     "clinvar": f[6], "clinvar_disease": f[7], "gnomad_af": f[8], "samples": ";".join(f[9:])})
+    if online and rows:
+        enrich_online(rows[:max_online], cache)
+    with tsv.open("w", newline="") as fh:
+        keys = list(rows[0].keys()) if rows else ["chrom", "pos", "ref", "alt"]
+        for r in rows:
+            for k in r:
+                if k not in keys:
+                    keys.append(k)
+        w = csv.DictWriter(fh, keys, delimiter="\t", lineterminator="\n", restval="")
+        w.writeheader(); w.writerows(rows)
+    return tsv
+
+
+def enrich_online(rows: list[dict], cache: Path | None) -> None:
+    """MyVariant.info batch lookup (1000 ids/request) with on-disk cache; failures are non-fatal."""
+    cache_data = json.loads(cache.read_text()) if cache and cache.exists() else {}
+    hg = lambda r: f"{r['chrom']}:g.{r['pos']}{r['ref']}>{r['alt']}" if len(r["ref"]) == len(r["alt"]) == 1 else None
+    todo = [i for i in {hg(r) for r in rows} if i and i not in cache_data]
+    fields = "dbsnp.rsid,cadd.phred,cosmic.cosmic_id,gnomad_genome.af.af,clinvar.rcv.clinical_significance"
+    try:
+        for k in range(0, len(todo), 1000):
+            batch = todo[k:k + 1000]
+            res = get_json("https://myvariant.info/v1/variant?assembly=hg38",
+                           data=f"ids={','.join(batch)}&fields={fields}".encode(),
+                           headers={"Content-Type": "application/x-www-form-urlencoded"})
+            for hit in res:
+                d = {}
+                if not hit.get("notfound"):
+                    d["rsid"] = (hit.get("dbsnp") or {}).get("rsid", "")
+                    d["cadd_phred"] = (hit.get("cadd") or {}).get("phred", "")
+                    cos = hit.get("cosmic")
+                    d["cosmic_id"] = (cos[0] if isinstance(cos, list) else cos or {}).get("cosmic_id", "")
+                cache_data[hit["query"]] = d
+    except Exception as e:  # offline or API down: keep offline annotation
+        log.warning("online annotation skipped: %s", e)
+    for r in rows:
+        r.update(cache_data.get(hg(r) or "", {}))
+    if cache:
+        cache.write_text(json.dumps(cache_data))

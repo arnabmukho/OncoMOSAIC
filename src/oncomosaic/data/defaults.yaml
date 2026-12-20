@@ -31,6 +31,11 @@ dna:
     min_depth_normal: 8
     tumor_only_allowed: true
 
+annotation:
+  enabled: true
+  online: false               # MyVariant.info enrichment (rsID, CADD, COSMIC) for final variants
+  max_online: 5000
+
 rna:
   aligner: hisat2
   strandedness: auto             # auto | unstranded | forward | reverse

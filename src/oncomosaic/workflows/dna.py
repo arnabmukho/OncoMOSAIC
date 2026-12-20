@@ -7,7 +7,7 @@ from ..reference import Reference
 from ..runner import Runner, Task
 from ..tools import find, java_jar
 from . import preprocess
-from .. import vcfutil
+from .. import annotate, vcfutil
 
 
 def gatk(cfg: dict, *args) -> list:
@@ -83,6 +83,7 @@ def germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> N
              "--filter-name", "FS200", "--filter-expression", "FS > 200.0",
              "--filter-name", "RPRS", "--filter-expression", "ReadPosRankSum < -20.0"),
         gatk(cfg, "MergeVcfs", "-I", d / "snp.f.vcf.gz", "-I", d / "indel.f.vcf.gz", "-O", filt)]))
+    add_annotation(r, filt, cfg, ref, out)
 
 
 def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Reference, out: Path) -> None:
@@ -133,9 +134,26 @@ def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Refe
              "--min-var-freq", sc["min_vaf"], "--strand-filter", "1"],
             lambda b=base, f=final: vcfutil.merge_varscan(b, f)]))
         produced.append(final)
+    for v in produced:
+        add_annotation(r, v, cfg, ref, out)
     if len(produced) >= 2:
         cons = d / f"{pid}.consensus.vcf.gz"
         r.add(Task(f"consensus_{pid}", [cons], inputs=produced, cmds=[
             [find("bcftools"), "isec", "-n+2", "-w1", "-Oz", "-o", cons, *produced],
             [find("bcftools"), "index", "-t", cons]]))
+        add_annotation(r, cons, cfg, ref, out)
 
+
+
+def add_annotation(r: Runner, vcf: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    """Annotated VCF + flat TSV next to the input VCF."""
+    if not cfg.get("annotation", {}).get("enabled", True):
+        return
+    stem = vcf.name.replace(".vcf.gz", "")
+    ann = vcf.with_name(stem + ".annotated.vcf.gz")
+    tsv = vcf.with_name(stem + ".annotated.tsv")
+    a = cfg.get("annotation", {})
+    cache = out / "annotation_cache.json"
+    r.add(Task(f"annotate_{stem}", [tsv], inputs=[vcf], cmds=[
+        lambda: annotate.annotate_vcf(vcf, ann, ref, cfg),
+        lambda: annotate.report(ann, tsv, a.get("online", False), cache, a.get("max_online", 5000))]))
