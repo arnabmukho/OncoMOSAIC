@@ -18,7 +18,7 @@ if [ $WIN = 1 ]; then
 else
   . /etc/os-release
   if [ "${ID_LIKE:-$ID}" != "${ID_LIKE#*rhel}" ] || [ "$ID" = almalinux ] || [ "$ID" = rocky ]; then
-    curl -fsSL --retry 5 -o "$W/r.rpm" https://cdn.posit.co/r/rhel-8/pkgs/R-${R_VER}-1-1.x86_64.rpm
+    curl -fsSL --retry 5 -o "$W/r.rpm" https://cdn.rstudio.com/r/centos-8/pkgs/R-${R_VER}-1-1.x86_64.rpm
     dnf install -y "$W/r.rpm"; PLAT=rhel8
   else
     curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
@@ -55,8 +55,8 @@ fi
 # Bundle shared libraries R needs that are not part of glibc (Linux AppImage portability)
 if [ $WIN = 0 ]; then
   { find "$OUT/R" -name '*.so*' -o -path '*/bin/exec/R' | xargs ldd 2>/dev/null || true; } | awk '$3 ~ /^\// {print $3}' | sort -u \
-    | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux|libgcc_s|libstdc\+\+)[.-]' \
-    | { grep -v "$OUT" || true; } | xargs -r -I{} cp -L {} "$OUT/R/lib/R/lib/"
+    | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux|libgcc_s|libstdc\+\+|libR|libRblas|libRlapack)[.-]' \
+    | { grep -v "$OUT" || true; } | xargs -r -I{} cp -n -L {} "$OUT/R/lib/R/lib/"
 fi
 # GRCh38 probe manifests and masks
 mkdir -p "$OUT/share/infinium"

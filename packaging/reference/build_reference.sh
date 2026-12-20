@@ -55,7 +55,8 @@ knownsites)
   for c in {1..22} X Y; do echo "$c chr$c"; done > chrmap.txt; echo "MT chrM" >> chrmap.txt
   plain()   { cat; }
   gz()      { gzip -dc; }
-  clinvar() { gzip -dc | bcftools annotate --rename-chrs chrmap.txt -Ov -; }
+  # ClinVar uses 1..22/X/Y/MT without contig header lines: rename in the text stream.
+  clinvar() { gzip -dc | awk 'BEGIN{OFS="\t"} /^##contig/{next} /^#/{print; next} {$1=($1=="MT")?"chrM":"chr"$1; print}'; }
   # slim <url> <out> <pre-fn> <INFO fields to keep: "" = none>
   # Sites-only, primary chromosomes only, header rebuilt from the GENCODE FASTA index, sorted, tabix-indexed.
   slim() {
