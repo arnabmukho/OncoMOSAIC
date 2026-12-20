@@ -320,17 +320,10 @@ class GlowCard(QFrame):
         body.setColorAt(0, tint(c.name(), 0.93)); body.setColorAt(0.35, QColor("#fffdf8")); body.setColorAt(1, QColor("#fffdf8"))
         p.setPen(Qt.NoPen); p.setBrush(body); p.drawRoundedRect(r, 16, 16)
         # rotating illuminated border
-        ang = (self.offset + _CLOCK["t"] * 40) % 360
+        ang = (self.offset + _CLOCK["t"] * 14) % 360
         cg = QConicalGradient(r.center(), -ang)
         base = tint(c.name(), 0.55)
         bright = QColor(c); bright.setAlpha(255)
         cg.setColorAt(0.0, bright); cg.setColorAt(0.08, base); cg.setColorAt(0.5, tint(c.name(), 0.7))
         cg.setColorAt(0.92, base); cg.setColorAt(1.0, bright)
         p.setPen(QPen(cg, 2.2)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
-        # moving highlight dot riding the border
-        path = QPainterPath(); path.addRoundedRect(r, 16, 16)
-        pt = path.pointAtPercent(((ang / 360.0) + 0.0) % 1.0)
-        rg = QRadialGradient(pt, 14)
-        hc = QColor(c); hc.setAlpha(150); rg.setColorAt(0, QColor(255, 255, 255, 220)); rg.setColorAt(0.3, hc)
-        hc.setAlpha(0); rg.setColorAt(1, hc)
-        p.setPen(Qt.NoPen); p.setBrush(rg); p.drawEllipse(pt, 14, 14)
