@@ -28,6 +28,7 @@ for n in sorted(os.listdir(d)):
 print(json.dumps({"pack": pack, "kind": "vcf-per-chrom" if pack == "knownsites" else "tar-parts", "files": files}, indent=1))
 PY
 cp "manifest-$PACK.json" "$A/"
-gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Reference bundle: GRCh38 + GENCODE v50" \
+R="--repo ${GITHUB_REPOSITORY:-arnabmukho/OncoMOSAIC}"
+gh release view "$TAG" $R >/dev/null 2>&1 || gh release create "$TAG" $R --title "Reference bundle: GRCh38 + GENCODE v50" \
   --notes "Reference data used by OncoMOSAIC. Installed automatically by the app on first run; no manual download needed." --prerelease
-gh release upload "$TAG" "$A"/* --clobber
+gh release upload "$TAG" "$A"/* --clobber $R
