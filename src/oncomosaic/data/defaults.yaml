@@ -48,7 +48,6 @@ methylation:
   normalization: noob            # noob | funnorm | quantile | swan
   detection_p: 0.01
   max_failed_fraction: 0.1
-  drop_snp_probes: true
+  mask_probes: true             # GRCh38 masks: SNP-affected, cross-reactive, non-unique probes
   drop_xy_probes: false
-  drop_cross_reactive: true
   outputs: [beta, mvalue]

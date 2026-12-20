@@ -1,37 +1,61 @@
-#!/usr/bin/env Rscript
-# Illumina 450K / EPIC / EPICv2 IDAT -> QC -> normalisation -> beta and M values.
+# Illumina 450K / EPIC / EPICv2 IDAT -> QC -> normalisation -> beta and M values (GRCh38 probe coordinates).
 suppressPackageStartupMessages({ library(minfi); library(data.table) })
 args <- commandArgs(trailingOnly = TRUE)
 sheet <- fread(args[1]); outdir <- args[2]; norm <- args[3]
 detp <- as.numeric(args[4]); maxfail <- as.numeric(args[5])
-drop_snp <- args[6] == "true"; drop_xy <- args[7] == "true"; seed <- as.integer(args[8])
+apply_mask <- args[6] == "true"; drop_xy <- args[7] == "true"; seed <- as.integer(args[8])
+infinium <- args[9]   # directory with <ARRAY>.hg38.manifest.tsv.gz and <ARRAY>.hg38.mask.tsv.gz
 set.seed(seed)
 dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
 
 rg <- read.metharray(sheet$idat_prefix, extended = TRUE, force = TRUE)
 sampleNames(rg) <- sheet$sample
+arr <- annotation(rg)[["array"]]
+code <- switch(arr, IlluminaHumanMethylation450k = "HM450", IlluminaHumanMethylationEPIC = "EPIC",
+               IlluminaHumanMethylationEPICv2 = "EPICv2", stop("unsupported array: ", arr))
+
+# --- sample QC ---
 p <- detectionP(rg)
 failed <- colMeans(p > detp)
-fwrite(data.table(sample = names(failed), failed_fraction = failed), file.path(outdir, "sample_qc.tsv"), sep = "\t")
-keep <- failed <= maxfail
-if (!any(keep)) stop("all samples failed detection-P QC")
-rg <- rg[, keep]; p <- p[, keep, drop = FALSE]
+qc <- data.table(sample = names(failed), failed_probe_fraction = round(failed, 6), pass = failed <= maxfail)
+fwrite(qc, file.path(outdir, "sample_qc.tsv"), sep = "\t")
+if (!any(qc$pass)) stop("all samples failed detection-P QC")
+rg <- rg[, qc$pass]; p <- p[, qc$pass, drop = FALSE]
 
-ms <- switch(norm,
-  noob     = preprocessNoob(rg),
-  funnorm  = if (ncol(rg) >= 2) preprocessFunnorm(rg) else preprocessNoob(rg),
-  quantile = preprocessQuantile(rg),
-  swan     = preprocessSWAN(rg),
-  stop("unknown normalisation: ", norm))
-gr <- if (is(ms, "GenomicRatioSet")) ms else ratioConvert(mapToGenome(ms))
-if (drop_snp) gr <- dropLociWithSnps(gr, snps = c("SBE", "CpG"), maf = 0)
-p <- p[intersect(rownames(p), rownames(gr)), , drop = FALSE]
-gr <- gr[rownames(p)[rowSums(p > detp) == 0], ]
-if (drop_xy) gr <- gr[!(as.character(seqnames(gr)) %in% c("chrX", "chrY")), ]
+# --- normalisation ---
+if (norm == "funnorm" && ncol(rg) >= 2) {
+  gr <- preprocessFunnorm(rg, verbose = FALSE)
+  beta <- getBeta(gr); mval <- getM(gr)
+} else {
+  ms <- switch(norm, noob = preprocessNoob(rg), funnorm = preprocessNoob(rg),
+               quantile = NULL, swan = preprocessSWAN(rg), stop("unknown normalisation: ", norm))
+  if (norm == "quantile") { gr <- preprocessQuantile(rg, verbose = FALSE); beta <- getBeta(gr); mval <- getM(gr) }
+  else { beta <- getBeta(ms, type = "Illumina"); mval <- getM(ms) }
+}
 
-beta <- getBeta(gr); m <- getM(gr)
-ann <- as.data.frame(getAnnotation(gr))[, c("chr", "pos")]
-fwrite(data.table(probe = rownames(beta), ann, round(beta, 6)), file.path(outdir, "beta_values.tsv"), sep = "\t")
-fwrite(data.table(probe = rownames(m), ann, round(m, 6)), file.path(outdir, "m_values.tsv"), sep = "\t")
-writeLines(c(paste("array:", annotation(rg)[["array"]]), paste("normalisation:", norm),
-             paste("probes:", nrow(beta)), paste("samples:", ncol(beta))), file.path(outdir, "summary.txt"))
+# --- probe filtering: detection P, hg38 masks (SNP / cross-reactive / non-unique), sex chromosomes ---
+keep <- rownames(beta)
+keep <- intersect(keep, rownames(p)[rowSums(p > detp) == 0])
+man <- fread(file.path(infinium, paste0(code, ".hg38.manifest.tsv.gz")),
+             select = c("Probe_ID", "CpG_chrm", "CpG_beg"))
+# EPICv2 probe IDs carry a suffix (cg..._TC21); minfi uses the same IDs
+man <- man[!is.na(CpG_chrm)]
+if (apply_mask) {
+  mask <- fread(file.path(infinium, paste0(code, ".hg38.mask.tsv.gz")), select = c("Probe_ID", "M_general"))
+  keep <- setdiff(keep, mask[M_general == TRUE, Probe_ID])
+}
+keep <- intersect(keep, man$Probe_ID)
+if (drop_xy) keep <- intersect(keep, man[!CpG_chrm %in% c("chrX", "chrY"), Probe_ID])
+setkey(man, Probe_ID)
+ann <- man[keep]
+ord <- order(match(ann$CpG_chrm, paste0("chr", c(1:22, "X", "Y", "M"))), ann$CpG_beg)
+ann <- ann[ord]; keep <- ann$Probe_ID
+
+out <- function(m, f) fwrite(data.table(probe = keep, chr = ann$CpG_chrm, pos_hg38 = ann$CpG_beg + 1L,
+                                        round(m[keep, , drop = FALSE], 6)), file.path(outdir, f), sep = "\t")
+out(beta, "beta_values.tsv")
+out(mval, "m_values.tsv")
+writeLines(c(paste("array:", arr), "genome: GRCh38", paste("normalisation:", norm),
+             paste("probes_kept:", length(keep)), paste("samples:", ncol(beta)),
+             paste("R:", R.version.string), paste("minfi:", packageVersion("minfi"))),
+           file.path(outdir, "summary.txt"))

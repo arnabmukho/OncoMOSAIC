@@ -6,7 +6,7 @@ from importlib import resources
 from pathlib import Path
 
 from ..runner import Runner, Task
-from ..tools import rscript
+from ..tools import infinium_dir, rscript
 
 
 def add(r: Runner, samples: list, cfg: dict, out: Path) -> None:
@@ -29,6 +29,6 @@ def add(r: Runner, samples: list, cfg: dict, out: Path) -> None:
 
         r.add(Task(f"methylation_{array}", [d / "beta_values.tsv"], cmds=[
             write_sheet,
-            [rscript(), script, sheet, d, m["normalization"], m["detection_p"],
-             m["max_failed_fraction"], str(m["drop_snp_probes"]).lower(),
-             str(m["drop_xy_probes"]).lower(), cfg["seed"]]]))
+            [*rscript(script), sheet, d, m["normalization"], m["detection_p"],
+             m["max_failed_fraction"], str(m["mask_probes"]).lower(),
+             str(m["drop_xy_probes"]).lower(), cfg["seed"], infinium_dir()]]))

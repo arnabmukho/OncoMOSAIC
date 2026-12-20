@@ -1,0 +1,41 @@
+name: r-runtime
+on:
+  workflow_dispatch:
+  push:
+    paths: ["packaging/r/**", "src/oncomosaic/rscripts/**", ".github/workflows/r-runtime.yml"]
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libpng-dev libjpeg-dev libblas-dev liblapack-dev gfortran libbz2-dev liblzma-dev libpcre2-dev libicu-dev libreadline-dev
+      - run: bash packaging/r/build_r.sh dist/tools
+      - run: CHECKSUMS="$PWD/r-checksums-linux.txt" bash packaging/r/smoke_r.sh dist/tools
+      - run: tar -C dist -czf r-runtime-linux-x64.tar.gz tools
+      - uses: actions/upload-artifact@v4
+        with: {name: r-runtime-linux-x64, path: r-runtime-linux-x64.tar.gz}
+      - uses: actions/upload-artifact@v4
+        with: {name: r-checksums-linux, path: r-checksums-linux.txt}
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with: {msystem: UCRT64, install: "unzip"}
+      - run: bash packaging/r/build_r.sh dist/tools
+      - run: CHECKSUMS="$PWD/r-checksums-windows.txt" bash packaging/r/smoke_r.sh dist/tools
+      - run: cd dist && /c/Windows/System32/tar.exe -czf ../r-runtime-windows-x64.tar.gz tools
+      - uses: actions/upload-artifact@v4
+        with: {name: r-runtime-windows-x64, path: r-runtime-windows-x64.tar.gz}
+      - uses: actions/upload-artifact@v4
+        with: {name: r-checksums-windows, path: r-checksums-windows.txt}
+  parity:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: r-checksums-*, merge-multiple: true}
+      - run: diff r-checksums-linux.txt r-checksums-windows.txt && cat r-checksums-linux.txt

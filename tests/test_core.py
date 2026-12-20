@@ -51,7 +51,7 @@ def test_dry_run_graph(tmp_path, monkeypatch):
     for mod in ("dna", "rna", "preprocess"):
         monkeypatch.setattr(f"oncomosaic.workflows.{mod}.find", lambda n: n)
     monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
-    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda: "Rscript")
+    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda s: ["R"])
     monkeypatch.setattr("oncomosaic.workflows.preprocess.fastqc", lambda *a: ["fastqc"])
     cfg = load_config(overrides={"threads": 2, "max_memory_gb": 8})
     sh = samplesheet.load(write(tmp_path), check_files=False)
@@ -67,7 +67,7 @@ def test_mode_germline_only(tmp_path, monkeypatch):
     monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
     for mod in ("dna", "rna", "preprocess"):
         monkeypatch.setattr(f"oncomosaic.workflows.{mod}.find", lambda n: n)
-    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda: "Rscript")
+    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda s: ["R"])
     monkeypatch.setattr("oncomosaic.workflows.preprocess.fastqc", lambda *a: ["fastqc"])
     cfg = load_config(overrides={"mode": "germline", "threads": 1, "max_memory_gb": 4})
     sh = samplesheet.load(write(tmp_path), check_files=False)

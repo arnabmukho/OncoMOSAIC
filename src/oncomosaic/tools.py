@@ -57,5 +57,19 @@ def fastqc(threads: int, outdir, fastqs) -> list:
             "uk.ac.babraham.FastQC.FastQCApplication", *map(str, fastqs)]
 
 
-def rscript() -> str:
-    return find("Rscript")
+def r_home() -> Path:
+    base = bundle_dir() / "R"
+    return base if os.name == "nt" else base / "lib" / "R"
+
+
+def rscript(script) -> list:
+    """Command prefix that runs an R script with the bundled, relocatable R."""
+    home = r_home()
+    exe = home / "bin" / "x64" / "R.exe" if os.name == "nt" else home / "bin" / "R"
+    if not exe.exists():
+        exe = Path(find("R"))
+    return [str(exe), "--no-echo", "--no-restore", "--vanilla", f"--file={script}", "--args"]
+
+
+def infinium_dir() -> Path:
+    return bundle_dir() / "share" / "infinium"

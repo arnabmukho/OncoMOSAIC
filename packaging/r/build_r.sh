@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Portable R + minfi runtime, same R / Bioconductor / CRAN snapshot on Linux and Windows.
+set -euo pipefail
+OUT=${1:?out}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+R_VER=4.4.2; BIOC=3.20; SNAP=2024-12-01
+case "$(uname -s)" in MINGW*|MSYS*) WIN=1 ;; *) WIN=0 ;; esac
+W=$(mktemp -d)
+if [ $WIN = 1 ]; then
+  curl -fsSL --retry 5 -o "$W/r.exe" https://cran.r-project.org/bin/windows/base/old/$R_VER/R-$R_VER-win.exe
+  "$W/r.exe" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //NOICONS //DIR="$(cygpath -w "$OUT/R")" //COMPONENTS=main,x64
+  for i in $(seq 60); do [ -f "$OUT/R/bin/x64/R.exe" ] && break; sleep 5; done
+  R="$OUT/R/bin/x64/Rscript.exe"; REPO="https://packagemanager.posit.co/cran/$SNAP"; TYPE=binary
+else
+  curl -fsSL --retry 5 -o "$W/r.deb" https://cdn.posit.co/r/ubuntu-2204/pkgs/r-${R_VER}_1_amd64.deb
+  dpkg-deb -x "$W/r.deb" "$W/x"
+  mv "$W/x/opt/R/$R_VER" "$OUT/R"
+  # make R relocatable
+  sed -i 's|^R_HOME_DIR=.*|R_HOME_DIR="$(cd "$(dirname "$0")/.." \&\& pwd)"|' "$OUT/R/lib/R/bin/R"
+  sed -i "s|/opt/R/$R_VER|\${R_HOME_DIR}/../..|g" "$OUT/R/lib/R/etc/ldpaths" || true
+  export R_HOME="$OUT/R/lib/R"; export LD_LIBRARY_PATH="$R_HOME/lib"
+  R="$R_HOME/bin/Rscript"; REPO="https://packagemanager.posit.co/cran/__linux__/jammy/$SNAP"; TYPE=source
+fi
+"$R" -e "
+options(repos=c(CRAN='$REPO'), BioC_mirror='https://packagemanager.posit.co/bioconductor/$SNAP', Ncpus=4)
+lib <- .Library
+install.packages(c('BiocManager','data.table'), lib=lib, type='$TYPE')
+BiocManager::install(version='$BIOC', ask=FALSE, update=FALSE, lib=lib)
+BiocManager::install(c('minfi','IlluminaHumanMethylation450kmanifest','IlluminaHumanMethylation450kanno.ilmn12.hg19',
+  'IlluminaHumanMethylationEPICmanifest','IlluminaHumanMethylationEPICanno.ilm10b4.hg19',
+  'IlluminaHumanMethylationEPICv2manifest','IlluminaHumanMethylationEPICv2anno.20a1.hg38'),
+  ask=FALSE, update=FALSE, lib=lib, type='$TYPE')
+suppressPackageStartupMessages(library(minfi)); cat('minfi', as.character(packageVersion('minfi')), '\n')
+"
+# Bundle shared libraries R needs that are not part of glibc (Linux AppImage portability)
+if [ $WIN = 0 ]; then
+  find "$OUT/R" -name '*.so*' -o -path '*/bin/exec/R' | xargs ldd 2>/dev/null | awk '$3 ~ /^\// {print $3}' | sort -u \
+    | grep -vE '/(libc|libm|libdl|libpthread|librt|ld-linux|libgcc_s|libstdc\+\+)[.-]' \
+    | grep -v "$OUT" | xargs -r -I{} cp -L {} "$OUT/R/lib/R/lib/"
+fi
+# GRCh38 probe manifests and masks
+mkdir -p "$OUT/share/infinium"
+for a in HM450 EPIC EPICv2; do for k in manifest mask; do
+  curl -fsSL --retry 5 -o "$OUT/share/infinium/$a.hg38.$k.tsv.gz" \
+    "https://github.com/zhou-lab/InfiniumAnnotationV1/raw/main/Anno/$a/$a.hg38.$k.tsv.gz"
+done; done
+echo "R runtime ready in $OUT"
