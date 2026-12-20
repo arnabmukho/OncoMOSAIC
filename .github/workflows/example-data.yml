@@ -39,9 +39,9 @@ jobs:
           pick = [next(r for r in rows if r["status"] == "cancer"), next(r for r in rows if r["status"] == "normal")]
           with open("ex/methylation.tsv", "w") as out:
               for r in pick:
-                  b = f'{r["slide"]}_{r["array"]}'
+                  b = f'{r["sentrix_id"]}_{r["sentrix_position"]}'
                   for ch in ("Grn", "Red"):
-                      src = os.path.join(e, r["slide"], f"{b}_{ch}.idat")
+                      src = os.path.join(e, r["sentrix_id"], f"{b}_{ch}.idat")
                       with open(src, "rb") as i, gzip.open(f"ex/idat/{b}_{ch}.idat.gz", "wb", 9) as o: shutil.copyfileobj(i, o)
                   out.write(f'{r["sample_name"]}\t{"tumor" if r["status"] == "cancer" else "normal"}\tidat/{b}\n')
           PY
