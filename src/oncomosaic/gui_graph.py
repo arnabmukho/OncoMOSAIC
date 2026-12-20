@@ -15,7 +15,13 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsScene, QG
 PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
 ST_COL = {RUNNING: QColor("#f2b632"), DONE: QColor("#2f9e62"), FAILED: QColor("#d64541")}
 INK = QColor("#14213d")
+
+
+def tint_q(c: QColor, k: float) -> QColor:
+    return QColor(int(c.red() + (255 - c.red()) * k), int(c.green() + (255 - c.green()) * k), int(c.blue() + (255 - c.blue()) * k))
+
 BASES = ["#2fae6b", "#3a9bdc", "#f2b632", "#ff6b6b"]
+BASE_DARK = {"A": "#2f9e62", "C": "#2f7fc4", "G": "#d4920f", "T": "#d64541"}
 BASE_OF = {"A": "#7ee0a1", "C": "#8cc8ff", "G": "#ffd166", "T": "#ff8f8f"}
 LINES = {  # line id: (colour, legend)
     "DNA": ("#3a9bdc", "Genome: WES · WGS · panels"),
@@ -245,7 +251,7 @@ class FileBadge(Node):
         self.pct = None          # 0..100 on output files while a run is active
         self.setZValue(3)
 
-    W, H = 64, 76
+    W, H = 60, 76
 
     def anchor(self, out=True):
         return self.pos() + QPointF(self.W / 2 if out else -self.W / 2, 0)
@@ -253,72 +259,101 @@ class FileBadge(Node):
     def boundingRect(self):
         return QRectF(-self.W / 2 - 14, -self.H / 2 - 14, self.W + 28, self.H + 40)
 
-    def _glyph(self, p, c, box):
-        cx, cy = box.center().x(), box.center().y()
+    def _glyph(self, p, c, cx, cy):
+        dark = c.darker(115)
         p.setPen(Qt.NoPen)
-        if self.label == "fastq":            # short reads of varying length
-            for i, (dx, ln) in enumerate([(-12, 22), (-4, 26), (-14, 18), (-6, 24)]):
-                p.setBrush(QColor(BASES[i % 4])); p.drawRoundedRect(QRectF(cx + dx, cy - 13 + i * 7, ln, 4.2), 2, 2)
-        elif self.label == "bam":            # reads stacked on a reference line
-            p.setBrush(QColor(255, 255, 255, 230)); p.drawRect(QRectF(cx - 18, cy + 10, 36, 2.2))
-            for i, (dx, ln) in enumerate([(-18, 20), (-6, 22), (-14, 16), (0, 18)]):
-                p.setBrush(QColor(255, 255, 255, 140 + 25 * i)); p.drawRoundedRect(QRectF(cx + dx, cy - 12 + i * 5.5, ln, 3.6), 1.8, 1.8)
-        elif self.label == "vcf":            # lollipop variant plot
-            p.setBrush(QColor(255, 255, 255, 230)); p.drawRect(QRectF(cx - 18, cy + 10, 36, 2.2))
-            for dx, h, col in [(-12, 14, "#ff6b6b"), (-3, 22, "#ffd166"), (7, 10, "#ffffff"), (14, 17, "#ff6b6b")]:
-                p.setPen(QPen(QColor(255, 255, 255, 220), 1.4)); p.drawLine(QPointF(cx + dx, cy + 10), QPointF(cx + dx, cy + 10 - h))
-                p.setPen(Qt.NoPen); p.setBrush(QColor(col)); p.drawEllipse(QPointF(cx + dx, cy + 10 - h), 3.4, 3.4)
-        elif self.label == "tsv":            # matrix / heat-map grid
-            for r_ in range(4):
-                for k in range(4):
-                    a_ = 90 + ((r_ * 37 + k * 53) % 160)
-                    p.setBrush(QColor(255, 255, 255, a_)); p.drawRoundedRect(QRectF(cx - 17 + k * 9, cy - 15 + r_ * 8, 7.5, 6.5), 1.5, 1.5)
-        elif self.label == "idat":           # bead-array dots
+        if self.label == "fastq":            # mini double helix: raw reads come off DNA
+            for k in range(2):
+                path = QPainterPath()
+                for i in range(41):
+                    x = cx - 16 + i * 0.8
+                    y = cy + 9 * math.sin(i / 40 * 2 * math.pi + k * math.pi)
+                    path.moveTo(x, y) if i == 0 else path.lineTo(x, y)
+                p.setPen(QPen(c if k == 0 else QColor(LINES["RNA"][0]), 2.6, Qt.SolidLine, Qt.RoundCap))
+                p.setBrush(Qt.NoBrush); p.drawPath(path)
+            for i, col in zip(range(1, 8), BASES * 2):
+                x = cx - 16 + i * 4
+                y = 9 * math.sin(i * 4 / 32 * 2 * math.pi)
+                p.setPen(QPen(QColor(col), 1.8, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(x, cy - abs(y) + 1.5), QPointF(x, cy + abs(y) - 1.5))
+        elif self.label == "fasta":          # reference sequence
+            f = QFont("Consolas"); f.setPointSizeF(10); f.setBold(True); p.setFont(f)
+            for r_, row in enumerate(["ACGT", "GATC"]):
+                for k, ch in enumerate(row):
+                    p.setPen(QColor(BASE_DARK[ch])); p.drawText(QRectF(cx - 18 + k * 9, cy - 13 + r_ * 13, 9, 13), Qt.AlignCenter, ch)
+        elif self.label == "bam":            # coverage curve over stacked reads
+            cov = QPainterPath(QPointF(cx - 17, cy - 2))
+            cov.cubicTo(cx - 8, cy - 18, cx + 2, cy - 4, cx + 8, cy - 14); cov.quadTo(cx + 13, cy - 18, cx + 17, cy - 2)
+            cov.closeSubpath()
+            fill = QColor(c); fill.setAlpha(70); p.setBrush(fill); p.setPen(QPen(c, 1.4)); p.drawPath(cov)
+            p.setPen(Qt.NoPen)
+            for i, (dx, ln) in enumerate([(-17, 18), (-6, 20), (-13, 15), (2, 15)]):
+                p.setBrush(dark if i % 2 == 0 else c); p.drawRoundedRect(QRectF(cx + dx, cy + 1 + i * 4.2, ln, 3), 1.5, 1.5)
+        elif self.label == "vcf":            # mutation lollipops on a gene track
+            p.setBrush(QColor("#d7dde6")); p.drawRoundedRect(QRectF(cx - 18, cy + 9, 36, 5), 2.5, 2.5)
+            p.setBrush(c); p.drawRoundedRect(QRectF(cx - 8, cy + 8, 13, 7), 2, 2)
+            for dx, h, col in [(-12, 12, "#e85d5d"), (-2, 21, "#e85d5d"), (8, 9, "#f2b632"), (14, 16, "#2f9e62")]:
+                p.setPen(QPen(QColor("#8a93a3"), 1.2)); p.drawLine(QPointF(cx + dx, cy + 9), QPointF(cx + dx, cy + 9 - h))
+                p.setPen(QPen(QColor("white"), 1)); p.setBrush(QColor(col)); p.drawEllipse(QPointF(cx + dx, cy + 9 - h), 3.6, 3.6)
+        elif self.label == "tsv":            # expression / beta heat map
             for r_ in range(4):
                 for k in range(5):
-                    col = QColor("#ff6b6b") if (r_ + k) % 3 == 0 else QColor("#7ee0a1") if (r_ * k) % 4 == 1 else QColor(255, 255, 255, 200)
-                    p.setBrush(col); p.drawEllipse(QPointF(cx - 16 + k * 8, cy - 12 + r_ * 8), 2.6, 2.6)
-        else:                                # fasta: coloured sequence letters
-            f = QFont("Consolas"); f.setPointSizeF(8.5); f.setBold(True); p.setFont(f)
-            seq = ["ACGT", "TGCA", "GATC"]
-            for r_, row in enumerate(seq):
-                for k, ch in enumerate(row):
-                    p.setPen(QColor(BASE_OF[ch])); p.drawText(QRectF(cx - 18 + k * 9, cy - 17 + r_ * 11, 9, 11), Qt.AlignCenter, ch)
+                    v = ((r_ * 7 + k * 11 + 3) % 10) / 10
+                    col = QColor(c); col.setAlphaF(0.18 + 0.82 * v)
+                    p.setBrush(col); p.drawRoundedRect(QRectF(cx - 18 + k * 7.4, cy - 14 + r_ * 7.4, 6.2, 6.2), 1.4, 1.4)
+        elif self.label == "idat":           # Infinium bead array, two-colour fluorescence
+            for r_ in range(4):
+                for k in range(5):
+                    off = 3.6 if r_ % 2 else 0
+                    v = (r_ * 5 + k * 3) % 4
+                    col = QColor("#e8505b") if v == 0 else QColor("#36b37e") if v == 1 else QColor("#f2b632") if v == 2 else QColor("#d8d2c4")
+                    g = QRadialGradient(QPointF(cx - 16 + k * 7.6 + off - 0.8, cy - 12 + r_ * 7.2 - 0.8), 3.4)
+                    g.setColorAt(0, col.lighter(150)); g.setColorAt(1, col)
+                    p.setBrush(g); p.drawEllipse(QPointF(cx - 16 + k * 7.6 + off, cy - 12 + r_ * 7.2), 2.9, 2.9)
 
     def paint(self, p, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
         dim = not self.active
         c = QColor(LINES[self.line][0]) if not dim else QColor("#cfc6b3")
-        w, h, fold = self.W, self.H - 16, 13
-        x0, y0 = -w / 2, -self.H / 2
-        # soft shadow
-        p.setPen(Qt.NoPen); p.setBrush(QColor(20, 33, 61, 0 if dim else 38))
-        p.drawRoundedRect(QRectF(x0 + 2, y0 + 4, w, h), 10, 10)
-        page = QPainterPath(); page.moveTo(x0 + 10, y0); page.lineTo(x0 + w - fold, y0); page.lineTo(x0 + w, y0 + fold)
-        page.lineTo(x0 + w, y0 + h - 10); page.quadTo(x0 + w, y0 + h, x0 + w - 10, y0 + h)
-        page.lineTo(x0 + 10, y0 + h); page.quadTo(x0, y0 + h, x0, y0 + h - 10)
-        page.lineTo(x0, y0 + 10); page.quadTo(x0, y0, x0 + 10, y0)
-        g = QLinearGradient(QPointF(x0, y0), QPointF(x0 + w, y0 + h))
-        g.setColorAt(0, c.lighter(125)); g.setColorAt(1, c.darker(135))
-        p.setBrush(g); p.drawPath(page)
-        corner = QPainterPath(); corner.moveTo(x0 + w - fold, y0); corner.lineTo(x0 + w - fold, y0 + fold - 3)
-        corner.quadTo(x0 + w - fold, y0 + fold, x0 + w - fold + 3, y0 + fold); corner.lineTo(x0 + w, y0 + fold); corner.closeSubpath()
-        p.setBrush(QColor(255, 255, 255, 120)); p.drawPath(corner)
+        w, h, fold, rad = self.W, self.H, 15, 9
+        x0, y0 = -w / 2, -h / 2
+        def doc(dx=0, dy=0):
+            q = QPainterPath(); q.moveTo(x0 + rad + dx, y0 + dy); q.lineTo(x0 + w - fold + dx, y0 + dy)
+            q.lineTo(x0 + w + dx, y0 + fold + dy); q.lineTo(x0 + w + dx, y0 + h - rad + dy)
+            q.quadTo(x0 + w + dx, y0 + h + dy, x0 + w - rad + dx, y0 + h + dy); q.lineTo(x0 + rad + dx, y0 + h + dy)
+            q.quadTo(x0 + dx, y0 + h + dy, x0 + dx, y0 + h - rad + dy); q.lineTo(x0 + dx, y0 + rad + dy)
+            q.quadTo(x0 + dx, y0 + dy, x0 + rad + dx, y0 + dy); return q
+        # layered shadow for depth
+        for k, a_ in ((6, 18), (3, 30)):
+            p.setPen(Qt.NoPen); p.setBrush(QColor(20, 33, 61, 0 if dim else a_)); p.drawPath(doc(0, k))
+        page = doc()
+        bg = QLinearGradient(QPointF(0, y0), QPointF(0, y0 + h))
+        bg.setColorAt(0, QColor("#ffffff")); bg.setColorAt(1, tint_q(c, 0.92))
+        p.setBrush(bg); p.setPen(QPen(tint_q(c, 0.45), 1.3)); p.drawPath(page)
+        # folded corner
+        corner = QPainterPath(); corner.moveTo(x0 + w - fold, y0); corner.lineTo(x0 + w - fold, y0 + fold - 4)
+        corner.quadTo(x0 + w - fold, y0 + fold, x0 + w - fold + 4, y0 + fold); corner.lineTo(x0 + w, y0 + fold); corner.closeSubpath()
+        cg = QLinearGradient(QPointF(x0 + w - fold, y0), QPointF(x0 + w, y0 + fold))
+        cg.setColorAt(0, c.lighter(115)); cg.setColorAt(1, c.darker(120))
+        p.setPen(Qt.NoPen); p.setBrush(cg); p.drawPath(corner)
         if not dim:
-            self._glyph(p, c, QRectF(x0, y0 + 4, w, h - 4))
-        # format pill
-        pill = QRectF(-26, y0 + h + 4, 52, 18)
-        p.setPen(QPen(c, 1.4)); p.setBrush(QColor("#fffdf8")); p.drawRoundedRect(pill, 9, 9)
-        f = QFont("Segoe UI"); f.setPointSizeF(8.5); f.setBold(True); p.setFont(f)
-        p.setPen(c.darker(130)); p.drawText(pill, Qt.AlignCenter, "." + self.label)
+            self._glyph(p, c, 0, y0 + 27)
+        # extension band clipped to the page
+        p.save(); p.setClipPath(page)
+        band = QRectF(x0, y0 + h - 20, w, 20)
+        bgr = QLinearGradient(band.topLeft(), band.topRight()); bgr.setColorAt(0, c.darker(110)); bgr.setColorAt(1, c.lighter(110))
+        p.setBrush(bgr); p.drawRect(band); p.restore()
+        f = QFont("Segoe UI"); f.setPointSizeF(8.5); f.setBold(True); f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2); p.setFont(f)
+        p.setPen(QColor("white")); p.drawText(band, Qt.AlignCenter, self.label.upper())
         # progress ring for output files
         if self.pct and not dim:
-            rr = QRectF(x0 + w - 12, y0 - 12, 26, 26)
+            rr = QRectF(x0 - 13, y0 - 13, 28, 28)
             p.setPen(Qt.NoPen); p.setBrush(QColor("#fffdf8")); p.drawEllipse(rr)
-            p.setPen(QPen(QColor("#e8e0cf"), 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(rr.adjusted(2, 2, -2, -2))
+            p.setPen(QPen(QColor("#e8e0cf"), 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(rr.adjusted(3, 3, -3, -3))
             ring = ST_COL[DONE] if self.pct >= 100 else ST_COL[RUNNING]
-            p.setPen(QPen(ring, 3, Qt.SolidLine, Qt.RoundCap)); p.drawArc(rr.adjusted(2, 2, -2, -2), 90 * 16, -int(self.pct * 3.6 * 16))
-            f.setPointSizeF(6.5); p.setFont(f); p.setPen(INK); p.drawText(rr, Qt.AlignCenter, f"{int(self.pct)}")
+            p.setPen(QPen(ring, 3, Qt.SolidLine, Qt.RoundCap)); p.drawArc(rr.adjusted(3, 3, -3, -3), 90 * 16, -int(self.pct * 3.6 * 16))
+            f.setPointSizeF(6.5); f.setLetterSpacing(QFont.AbsoluteSpacing, 0); p.setFont(f); p.setPen(INK)
+            p.drawText(rr, Qt.AlignCenter, f"{int(self.pct)}")
 
 
 class PipelineGraph(QGraphicsView):

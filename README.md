@@ -32,8 +32,9 @@ Every tool runs natively on each platform; nothing else needs to be installed: n
 | | Minimum | Recommended |
 |---|---|---|
 | Methylation arrays | 2 cores · 4 GB RAM · 5 GB disk | 4 cores · 16 GB RAM |
-| Panel / WES / RNA-seq | 4 cores · 8 GB RAM · 60 GB disk | 8–16 cores · 32 GB RAM · 250 GB SSD |
-| WGS 30× tumor/normal | 8 cores · 16 GB RAM · 700 GB disk | 16–32 cores · 64 GB RAM · 1.5 TB NVMe |
+| RNA-seq | 2 cores · 4 GB RAM · 15 GB + 2.5× FASTQ | 8 cores · 16 GB RAM · SSD |
+| Panel / WES | 2 cores · 8 GB RAM · ~60 GB disk | 8 cores · 16 GB RAM · SSD |
+| WGS 30× tumor/normal | 4 cores · 8 GB RAM · ~400 GB disk | 16–32 cores · 32–64 GB RAM · 1 TB NVMe |
 
 Supported on Windows 10/11 and Server 2019+, and on any x86-64 Linux with glibc ≥ 2.28 (Ubuntu 20.04+, Debian 11+,
 RHEL/Rocky/Alma 8+, Fedora, openSUSE, Mint, Arch). Each release is tested on all of these.

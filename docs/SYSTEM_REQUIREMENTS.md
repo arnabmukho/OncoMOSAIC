@@ -18,19 +18,40 @@ servers use the command line (`oncomosaic run …`), which needs no graphics lib
 | Analysis | Minimum | Recommended |
 |---|---|---|
 | **Methylation arrays only** (450K/EPIC) | 2 cores, 4 GB RAM, 5 GB free disk | 4 cores, 16 GB RAM (cohorts > 200 arrays) |
-| **Targeted panel / WES** (tumor + normal) | 4 cores, 8 GB RAM, 60 GB free disk | 8–16 cores, 32 GB RAM, 250 GB SSD |
-| **Total RNA-seq** | 4 cores, 8 GB RAM, 60 GB free disk | 8–16 cores, 32 GB RAM, 250 GB SSD |
-| **WGS 30×** (tumor + normal) | 8 cores, 16 GB RAM, 700 GB free disk | 16–32 cores, 64 GB RAM, 1.5 TB NVMe SSD |
+| **Total RNA-seq** | 2 cores, 4 GB RAM, 15 GB + 2.5× FASTQ size free | 8 cores, 16 GB RAM, SSD |
+| **Targeted panel / WES** (tumor + normal) | 2 cores, 8 GB RAM, 15 GB + 3.6× largest FASTQ pair + 1.3× each sample | 8 cores, 16 GB RAM, SSD |
+| **WGS 30×** (tumor + normal) | 4 cores, 8 GB RAM, about 400 GB free disk | 16–32 cores, 32–64 GB RAM, 1 TB NVMe SSD |
 
-Where the numbers come from:
+## How OncoMOSAIC fits on small machines
 
-- **RAM:** the BWA-MEM GRCh38 index needs about 5.5 GB resident and the HISAT2 index about 4.5 GB. GATK is capped
-  at your memory setting (maximum 16 GB) and samtools sort memory scales with it. 8 GB therefore runs every step, but slowly.
-- **Disk:** about 10 GB of reference packs (core + BWA + HISAT2), plus input FASTQ, plus roughly 1.5–2× the input size
-  for the largest intermediate. Intermediates are deleted as soon as they are consumed. A WGS run adds about 5 GB of
-  known-sites data; BED runs fetch only the target regions.
-- **CPU:** any x86-64 processor from about 2010 onward (SSE4.1). More cores shorten alignment and calling almost linearly.
-  Results are identical whatever the thread count.
+None of the measures below change results. They only change speed, and the parity tests check that.
+
+- **Every step gets a memory budget.** Before a run, OncoMOSAIC plans memory from the RAM actually free:
+  - samtools sort buffers and thread counts;
+  - the Java heap for GATK and VarScan2;
+  - the number of BWA threads, so working buffers fit beside the 5.4 GB index.
+
+  The plan is printed at the start of every run (`resources: ...` in the log).
+- **Alignment never writes SAM.** BWA-MEM streams into `samtools fixmate` and `sort`, and HISAT2 streams into `sort`.
+  For 30× WGS this removes a temporary file of more than 300 GB per sample.
+- **Low-RAM RNA-seq.** Under about 7 GB of RAM, HISAT2 memory-maps its index (`--mm`) instead of loading it, so
+  RNA-seq runs on 4 GB machines.
+- **DNA on less than 7 GB.** The run still proceeds with a warning, but the operating system pages the BWA index
+  to disk and alignment becomes several times slower.
+- **Intermediates are deleted the moment their last consumer finishes:**
+  - trimmed FASTQ, after alignment;
+  - sorted BAM, after duplicate marking;
+  - duplicate-marked BAM, after recalibration.
+
+  Samples are processed one at a time, so peak disk use is one sample's working set plus the finished outputs.
+- **Disk check before anything runs.** Peak disk use is estimated from your actual FASTQ sizes. If the results
+  folder is too small, the run stops before it starts rather than failing hours in. Override this with
+  `--ignore-disk-check`.
+- **Small reference downloads.** BED-targeted runs fetch only the known-site regions they need, typically tens of
+  MB. Methylation needs no genome download.
+- **Results are identical on any machine.** Thread counts, buffers and memory-mapping do not change them.
+- **CPU:** any x86-64 processor from about 2010 onward (SSE4.1). More cores shorten alignment and calling almost
+  linearly.
 
 ## Typical run times (8 cores, 32 GB RAM, SSD)
 
