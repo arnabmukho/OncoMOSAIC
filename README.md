@@ -1,17 +1,43 @@
+<p align="center"><img src="packaging/app/icon.png" width="96" alt=""></p>
+
 # OncoMOSAIC
 
-**Multi-Omics Somatic And Inherited Cancer analysis** — one desktop app that takes raw data to
-analysis-ready results for:
+**Multi-Omics Somatic And Inherited Cancer analysis.** One desktop app that takes raw data to analysis-ready results,
+with identical results on Linux and Windows.
 
 | Assay | Input | Output |
 |---|---|---|
-| WES / WGS / targeted panel (optional BED) | FASTQ | QC, analysis-ready BAM, germline VCF, somatic VCF (Mutect2, VarScan2, consensus) |
-| Total RNA-seq | FASTQ | QC, BAM, gene raw counts, TPM, FPKM (GENCODE gene IDs) |
-| Illumina 450K / EPIC / EPICv2 | IDAT | sample QC, beta values, M values |
+| WES / WGS / targeted panel (optional BED) | FASTQ | QC reports, analysis-ready BAM, germline VCF, somatic VCF (Mutect2, VarScan2, consensus), annotated variant tables |
+| Total RNA-seq (paired or single end) | FASTQ | QC, BAM, gene raw counts, TPM, FPKM (GENCODE gene IDs), cohort matrices |
+| Illumina 450K / EPIC / EPICv2 | IDAT | sample QC, beta values, M values (GRCh38 probe coordinates) |
 
-Runs natively on **Linux (AppImage, .deb)** and **Windows (.exe)** with identical tool versions and
-deterministic settings, so the same input gives the same result on every machine.
-Reference: **GRCh38** with the latest **GENCODE** annotation, installed once on first run.
+Reference: **GRCh38** (GENCODE primary assembly) with **GENCODE v50** annotation only.
+
+## Install
+
+Download from [Releases](https://github.com/arnabmukho/OncoMOSAIC/releases):
+
+| Platform | File |
+|---|---|
+| Windows 10/11 (64-bit) | `OncoMOSAIC-<version>-windows-x64-setup.exe` |
+| Linux (any distro, glibc ≥ 2.35) | `OncoMOSAIC-<version>-x86_64.AppImage` (`chmod +x`, then run) |
+| Debian / Ubuntu | `oncomosaic_<version>_amd64.deb` (`sudo apt install ./oncomosaic_*.deb`) |
+
+Every tool runs natively on each platform; nothing else needs to be installed: no Java, R, Python, conda, Docker or WSL.
+
+## Reference data, installed automatically
+
+The app downloads only what your samplesheet needs, once, with resume, retries and SHA-256 verification:
+
+| Pack | Needed for | Size (approx.) |
+|---|---|---|
+| core (genome, GENCODE GTF/GFF3) | DNA, RNA | ~1 GB |
+| bwa index | DNA | ~5 GB |
+| hisat2 index | RNA | ~4 GB |
+| known sites (dbSNP, Mills, known indels, gnomAD AF, panel of normals, ClinVar) | WGS | ~5 GB |
+
+With a **BED file** (WES/targeted), known sites are **not** downloaded in full. Only the target regions are fetched
+over HTTP range requests, typically a few tens of MB. Methylation arrays need no download.
 
 ## Samplesheet
 
@@ -20,36 +46,54 @@ sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
 P01_T,P01,tumor,WES,data/P01_T_R1.fastq.gz,data/P01_T_R2.fastq.gz,
 P01_N,P01,normal,WES,data/P01_N_R1.fastq.gz,data/P01_N_R2.fastq.gz,
 P01_RNA,P01,tumor,RNA,data/P01_RNA_R1.fastq.gz,data/P01_RNA_R2.fastq.gz,
-P01_MET,P01,tumor,METH450K,,,idat/203456780001_R01C01
+P01_MET,P01,tumor,METHEPIC,,,idat/206467010001_R01C01
 ```
 
-`type`: `tumor` | `normal`. `assay`: `WES`, `WGS`, `TARGETED`, `RNA`, `METH450K`, `METHEPIC`, `METHEPICV2`.
-Tumors are paired with the normal of the same `patient` and assay; tumors without a normal run in tumor-only mode.
+- `type`: `tumor` | `normal`
+- `assay`: `WES`, `WGS`, `TARGETED`, `RNA`, `METH450K`, `METHEPIC`, `METHEPICV2`
+- Tumors pair with the normal of the same `patient` and assay. Tumors without a normal run in tumor-only mode.
+- Relative paths are resolved from the samplesheet's folder. `idat_prefix` is the path without `_Grn.idat`/`_Red.idat`.
 
-## Usage
+## Use
+
+**GUI:** open OncoMOSAIC, load or build the samplesheet, choose options, then click **Run**. Runs resume from the last completed step.
+
+**Command line:**
 
 ```bash
 oncomosaic validate samples.csv
 oncomosaic run samples.csv -o results --mode germline,somatic --bed targets.bed --threads 8 --memory 16
-oncomosaic run samples.csv --dry-run      # show every command without running
+oncomosaic run samples.csv --dry-run          # print every command, run nothing
+oncomosaic reference --packs core,bwa         # pre-install reference packs
 ```
 
-All defaults live in [`defaults.yaml`](src/oncomosaic/data/defaults.yaml); pass `-c my.yaml` to override any of them.
+On Linux the AppImage runs the CLI with `./OncoMOSAIC-*.AppImage cli run ...`. On Windows the CLI is `oncomosaic-cli.exe`.
+All parameters are in [`defaults.yaml`](src/oncomosaic/data/defaults.yaml) and can be overridden with `-c my.yaml`.
 
-## Pipeline
+## Methods
 
-- **QC & preprocessing:** FastQC, fastp (adapter/quality trimming)
-- **DNA:** BWA-MEM → samtools fixmate/sort/markdup → GATK BQSR
-  - germline: GATK HaplotypeCaller + hard filtering
-  - somatic: GATK Mutect2 (gnomAD germline resource, panel of normals, contamination, orientation bias) + VarScan2; consensus of ≥2 callers
-- **RNA:** HISAT2 → automatic strandedness detection → gene-level counts (featureCounts) → TPM/FPKM, cohort matrices
-- **Methylation:** minfi (Noob / Funnorm / quantile / SWAN), detection-P QC, SNP-probe removal, beta & M values
+| Step | Tools (pinned versions, identical on all platforms) |
+|---|---|
+| QC / trimming | FastQC 0.12.1, fastp 0.24.0 |
+| DNA alignment | BWA-MEM 0.7.18 (`-K` fixed), samtools 1.21 fixmate/sort/markdup, GATK 4.6.1.0 BQSR |
+| Germline | GATK HaplotypeCaller, SNP/indel hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum) |
+| Somatic | GATK Mutect2 with gnomAD germline resource, panel of normals, contamination and read-orientation models, FilterMutectCalls; VarScan2 2.4.6; consensus of ≥2 callers |
+| Annotation | bcftools 1.21 `csq` with GENCODE v50 (offline), ClinVar, gnomAD AF; optional MyVariant.info (rsID, CADD, COSMIC) for final variants only |
+| RNA | HISAT2 2.2.1 (`--reorder`), automatic strandedness detection, featureCounts 2.0.8 (Subread), TPM/FPKM from union-exon gene length |
+| Methylation | R 4.4.2 / Bioconductor 3.20 minfi (Noob, Funnorm, quantile, SWAN), detection-P QC, GRCh38 Infinium manifests and probe masks |
 
 ## Low-spec machines
 
-Thread and memory limits are detected automatically; intermediates (trimmed FASTQ, unsorted BAM) are deleted as
-soon as they are consumed; runs resume from the last completed step. See [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md).
+- Threads and memory are detected automatically and can be capped.
+- Intermediate files (trimmed FASTQ, SAM, unsorted and duplicate-marked BAM) are deleted as soon as they are consumed.
+- Only the reference packs a run needs are downloaded, and only target regions for BED runs.
+- A disk-space check runs before every run, and runs resume after interruption.
+
+## Reproducibility
+
+See [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md). Each build compiles every native tool from source on Linux and
+Windows, runs both on the same data, and fails if any output differs.
 
 ## License
 
-MIT
+MIT. Third-party tools are distributed under their own licenses.
