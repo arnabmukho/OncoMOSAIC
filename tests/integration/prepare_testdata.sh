@@ -37,8 +37,9 @@ ENA=https://ftp.sra.ebi.ac.uk/vol1/fastq
 # each attempt is all-or-nothing and the result is checked record by record.
 take() {  # take <url> <out>
   for a in 1 2 3 4 5 6 7 8; do
-    if curl -fsSL "$1" 2>/dev/null | gzip -dc 2>/dev/null | head -n "$RNA_LINES" > "$2.tmp" \
-       && awk 'NR%4==1&&!/^@/{exit 1} NR%4==2{l=length($0)} NR%4==3&&!/^\+/{exit 1} NR%4==0&&length($0)!=l{exit 1} END{if(NR==0||NR%4)exit 1}' "$2.tmp"; then
+    # head closes the pipe early, so curl/gzip exit non-zero by design: judge the output, not the pipe.
+    { curl -fsSL "$1" 2>/dev/null | gzip -dc 2>/dev/null | head -n "$RNA_LINES" > "$2.tmp"; } || true
+    if [ "$(wc -l < "$2.tmp")" -eq "$RNA_LINES" ] && awk 'NR%4==1&&!/^@/{exit 1} NR%4==2{l=length($0)} NR%4==3&&!/^\+/{exit 1} NR%4==0&&length($0)!=l{exit 1} END{if(NR==0||NR%4)exit 1}' "$2.tmp"; then
       gzip -1 -c "$2.tmp" > "$2"; rm -f "$2.tmp"; return 0
     fi
     echo "retry $a: $1"; sleep $((a*5))
