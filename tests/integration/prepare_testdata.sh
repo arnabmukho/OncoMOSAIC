@@ -33,8 +33,21 @@ PY
 case "$REGION" in *:*) lo=${REGION#*:}; lo=${lo%-*}; hi=${REGION#*-}
   awk -v lo="$lo" -v hi="$hi" '$2>=lo && $3<=hi' targets_chr22.bed > t.bed && mv t.bed targets_chr22.bed;; esac
 ENA=https://ftp.sra.ebi.ac.uk/vol1/fastq
-for r in 1 2; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR118/092/SRR11851092/SRR11851092_$r.fastq.gz" | gzip -dc | head -n "$RNA_LINES" | gzip -1 > RNA_T_R$r.fastq.gz || true; done
-curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" | gzip -dc | head -n "$RNA_LINES" | gzip -1 > RNA_N_R1.fastq.gz || true
+# Stream the first reads from ENA. A curl retry restarts the stream and would splice data, so
+# each attempt is all-or-nothing and the result is checked record by record.
+take() {  # take <url> <out>
+  for a in 1 2 3 4 5 6 7 8; do
+    if curl -fsSL "$1" 2>/dev/null | gzip -dc 2>/dev/null | head -n "$RNA_LINES" > "$2.tmp" \
+       && awk 'NR%4==1&&!/^@/{exit 1} NR%4==2{l=length($0)} NR%4==3&&!/^\+/{exit 1} NR%4==0&&length($0)!=l{exit 1} END{if(NR==0||NR%4)exit 1}' "$2.tmp"; then
+      gzip -1 -c "$2.tmp" > "$2"; rm -f "$2.tmp"; return 0
+    fi
+    echo "retry $a: $1"; sleep $((a*5))
+  done
+  echo "could not fetch a valid FASTQ from $1"; return 1
+}
+take "$ENA/SRR118/092/SRR11851092/SRR11851092_1.fastq.gz" RNA_T_R1.fastq.gz
+take "$ENA/SRR118/092/SRR11851092/SRR11851092_2.fastq.gz" RNA_T_R2.fastq.gz
+take "$ENA/SRR913/002/SRR9134432/SRR9134432.fastq.gz" RNA_N_R1.fastq.gz
 cat > samplesheet.csv <<CSV
 sample,patient,type,assay,fastq_1,fastq_2,idat_prefix
 HCC1395_WES,HCC1395,tumor,WES,WES_T_R1.fastq.gz,WES_T_R2.fastq.gz,
