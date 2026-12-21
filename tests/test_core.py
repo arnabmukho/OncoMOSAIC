@@ -122,3 +122,10 @@ def test_index_paths_match_pack_layout(tmp_path):
     r = Reference(load_config(), tmp_path)
     assert r.bwa_index == tmp_path / "bwa" / "bwa" / "GRCh38"
     assert r.hisat2_index == tmp_path / "hisat2" / "hisat2" / "GRCh38"
+
+
+def test_varscan_ss_expr(tmp_path):
+    from oncomosaic.vcfutil import _ss_expr
+    a = tmp_path / "a.vcf"; a.write_text('##INFO=<ID=SS,Number=1,Type=Integer,Description="x">\n#CHROM\n')
+    b = tmp_path / "b.vcf"; b.write_text('##INFO=<ID=SS,Number=1,Type=String,Description="x">\n#CHROM\n')
+    assert _ss_expr(a) == "INFO/SS==2" and _ss_expr(b) == 'INFO/SS="2"'

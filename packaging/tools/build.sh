@@ -40,6 +40,14 @@ fetch "https://github.com/lh3/bwa/archive/refs/tags/v$BWA.tar.gz" "bwa-$BWA.tar.
 [ -d "bwa-$BWA" ] || { tar xzf "bwa-$BWA.tar.gz"; apply_patch bwa-$BWA bwa; }
 if [ $WIN = 1 ]; then
   cp -r "$HERE/compat" bwa-$BWA/
+  # Windows 'long' is 32-bit: the GRCh38 .bwt (>2 GB) needs 64-bit file offsets.
+  sed -i 's/^int err_fseek(FILE \*stream, long offset, int whence)/int err_fseek(FILE *stream, int64_t offset, int whence)/;
+          s/int ret = fseek(stream, offset, whence);/int ret = _fseeki64(stream, offset, whence);/;
+          s/^long err_ftell(FILE \*stream)/int64_t err_ftell(FILE *stream)/;
+          s/long ret = ftell(stream);/int64_t ret = _ftelli64(stream);/' bwa-$BWA/utils.c
+  sed -i 's/int err_fseek(FILE \*stream, long offset, int whence)/int err_fseek(FILE *stream, int64_t offset, int whence)/;
+          s/long err_ftell(FILE \*stream)/int64_t err_ftell(FILE *stream)/' bwa-$BWA/utils.h
+  grep -q '_ftelli64' bwa-$BWA/utils.c && grep -q 'int64_t err_ftell' bwa-$BWA/utils.h || { echo "bwa 64-bit offset patch failed"; exit 1; }
   (cd bwa-$BWA && gcc -O2 -c compat/compat.c -o compat/compat.o -Icompat && \
    make -k -j$J CFLAGS="-g -O2 -Wno-unused-function -Icompat -include compat/compat.h" \
         LIBS="compat/compat.o -lm -lz -lpthread -lpsapi" && cp bwa$EXE "$OUT/bin/")
