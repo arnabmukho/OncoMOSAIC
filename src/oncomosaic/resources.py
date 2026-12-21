@@ -71,7 +71,7 @@ def peak_disk_gb(sheet) -> float:
             peak_one = max(peak_one, fq * 3.6)
             kept += fq * 1.3            # final recalibrated BAM
         elif s.assay == "RNA":
-            peak_one = max(peak_one, fq * 2.4)
+            peak_one = max(peak_one, fq * 5.5)   # plain trimmed FASTQ (~4x gz) + BAM
             kept += fq * 1.1
         else:
             kept += _size_gb([getattr(s, "idat", None)]) * 0.5 + 0.05

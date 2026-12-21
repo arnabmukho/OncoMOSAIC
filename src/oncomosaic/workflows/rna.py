@@ -17,7 +17,7 @@ FC_STRAND = {"unstranded": "0", "forward": "1", "reverse": "2"}
 
 
 def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
-    t1, t2 = preprocess.add(r, s, cfg, out)
+    t1, t2 = preprocess.add(r, s, cfg, out, compress=False)
     d = out / "rna" / s.sample
     th, st = cfg["threads"], find("samtools")
     bam = d / f"{s.sample}.bam"

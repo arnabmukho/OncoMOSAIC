@@ -7,7 +7,8 @@ from ..runner import Runner, Task
 from ..tools import fastqc, find
 
 
-def add(r: Runner, s, cfg: dict, out: Path) -> tuple[Path, Path | None]:
+def add(r: Runner, s, cfg: dict, out: Path, compress: bool = True) -> tuple[Path, Path | None]:
+    """compress=False writes plain FASTQ (HISAT2's aligner binary cannot read gzip)."""
     qdir, tdir = out / "qc" / s.sample, out / "trimmed" / s.sample
     fqs = [s.fastq_1] + ([s.fastq_2] if s.fastq_2 else [])
     fdir = qdir / "fastqc"
@@ -15,8 +16,9 @@ def add(r: Runner, s, cfg: dict, out: Path) -> tuple[Path, Path | None]:
                cmds=[lambda d=fdir: d.mkdir(parents=True, exist_ok=True),
                      fastqc(2, fdir, fqs)]))
     p = cfg["qc"]["fastp"]
-    t1 = tdir / f"{s.sample}_R1.fastq.gz"
-    t2 = tdir / f"{s.sample}_R2.fastq.gz" if s.fastq_2 else None
+    ext = ".fastq.gz" if compress else ".fastq"
+    t1 = tdir / f"{s.sample}_R1{ext}"
+    t2 = tdir / f"{s.sample}_R2{ext}" if s.fastq_2 else None
     cmd = [find("fastp"), "-i", s.fastq_1, "-o", t1, "-w", min(cfg["threads"], 16),
            "-q", p["qualified_quality_phred"], "-l", p["length_required"],
            "-j", qdir / "fastp.json", "-h", qdir / "fastp.html"]
