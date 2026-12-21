@@ -63,7 +63,7 @@ def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
     bcf = find("bcftools")
     gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
     tmp1 = out_vcf.with_suffix(".csq.vcf.gz")
-    subprocess.run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "--force",
+    subprocess.run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
                     "-Oz", "-o", str(tmp1), str(vcf)], check=True)
     subprocess.run([bcf, "index", "-t", "-f", str(tmp1)], check=True)
     cur = tmp1
