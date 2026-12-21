@@ -59,12 +59,49 @@ def gencode_to_csq_gff(src: Path, dest: Path) -> Path:
     return dest
 
 
+_SEVERITY = ["stop_gained", "frameshift", "splice_acceptor", "splice_donor", "start_lost", "stop_lost",
+             "inframe_deletion", "inframe_insertion", "inframe_altering", "missense", "splice_region",
+             "start_retained", "stop_retained", "synonymous", "5_prime_utr", "3_prime_utr", "non_coding",
+             "coding_sequence", "intron", "intergenic"]
+
+
+def _csq_key(entry: str):
+    f = entry.split("|")
+    con = f[0].lstrip("*@")
+    first = con.split("&")[0]
+    rank = _SEVERITY.index(first) if first in _SEVERITY else len(_SEVERITY)
+    return (rank, f[2] if len(f) > 2 else "", entry)
+
+
+def sort_bcsq(src: Path, dest: Path) -> None:
+    """bcftools csq lists transcripts in hash order, which differs between platforms. Rewrite
+    INFO/BCSQ most-severe first, then by transcript ID, so output is identical everywhere."""
+    bcf = find("bcftools")
+    rd = subprocess.Popen([bcf, "view", str(src)], stdout=subprocess.PIPE)
+    wr = subprocess.Popen([bcf, "view", "-Oz", "-o", str(dest), "-"], stdin=subprocess.PIPE)
+    for raw in rd.stdout:
+        if not raw.startswith(b"#") and b"BCSQ=" in raw:
+            f = raw.rstrip(b"\r\n").split(b"\t")
+            info = f[7].decode().split(";")
+            for i, kv in enumerate(info):
+                if kv.startswith("BCSQ="):
+                    info[i] = "BCSQ=" + ",".join(sorted(kv[5:].split(","), key=_csq_key))
+            f[7] = ";".join(info).encode()
+            raw = b"\t".join(f) + b"\n"
+        wr.stdin.write(raw)
+    wr.stdin.close()
+    if rd.wait() or wr.wait():
+        raise subprocess.CalledProcessError(1, "sort_bcsq")
+
+
 def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
     bcf = find("bcftools")
     gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
     tmp1 = out_vcf.with_suffix(".csq.vcf.gz")
     subprocess.run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
-                    "-Oz", "-o", str(tmp1), str(vcf)], check=True)
+                    "-Oz", "-o", str(tmp0 := out_vcf.with_suffix(".csq0.vcf.gz")), str(vcf)], check=True)
+    sort_bcsq(tmp0, tmp1)
+    tmp0.unlink(missing_ok=True)
     subprocess.run([bcf, "index", "-t", "-f", str(tmp1)], check=True)
     cur = tmp1
     for key, cols in (("clinvar", "INFO/CLNSIG,INFO/CLNDN,INFO/CLNREVSTAT"),

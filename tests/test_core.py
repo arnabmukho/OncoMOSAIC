@@ -129,3 +129,12 @@ def test_varscan_ss_expr(tmp_path):
     a = tmp_path / "a.vcf"; a.write_text('##INFO=<ID=SS,Number=1,Type=Integer,Description="x">\n#CHROM\n')
     b = tmp_path / "b.vcf"; b.write_text('##INFO=<ID=SS,Number=1,Type=String,Description="x">\n#CHROM\n')
     assert _ss_expr(a) == "INFO/SS==2" and _ss_expr(b) == 'INFO/SS="2"'
+
+
+def test_bcsq_order_is_deterministic():
+    from oncomosaic.annotate import _csq_key
+    a = ["synonymous|KREMEN1|ENST00000943422.2|protein_coding|+|489R|x",
+         "missense|KREMEN1|ENST00000863397.2|protein_coding|+|455R>455C|y",
+         "synonymous|KREMEN1|ENST00000863397.2|protein_coding|+|455R|z"]
+    s1 = sorted(a, key=_csq_key); s2 = sorted(reversed(a), key=_csq_key)
+    assert s1 == s2 and s1[0].startswith("missense") and "863397" in s1[1]

@@ -24,10 +24,11 @@ def add(r: Runner, s, cfg: dict, out: Path, compress: bool = True) -> tuple[Path
            "-j", qdir / "fastp.json", "-h", qdir / "fastp.html"]
     if p["cut_right"]:
         cmd += ["--cut_right", "--cut_right_mean_quality", p["cut_right_mean_quality"]]
+    # Explicit adapters instead of fastp's sampling-based auto-detection, which gave different
+    # answers on Linux and Windows for the same reads. -a also switches auto-detection off.
+    cmd += ["-a", "AGATCGGAAGAGC", "--adapter_fasta", Path(__file__).parent.parent / "data" / "adapters.fa"]
     if t2:
         cmd += ["-I", s.fastq_2, "-O", t2]
-        if p["detect_adapter_for_pe"]:
-            cmd.append("--detect_adapter_for_pe")
     outs = [t1] + ([t2] if t2 else [])
     r.add(Task(f"fastp_{s.sample}", outs, inputs=fqs, cmds=[cmd], temp=outs))
     return t1, t2

@@ -25,4 +25,4 @@ oncomosaic-gui = "oncomosaic.gui:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-oncomosaic = ["data/*.yaml", "data/*.png", "rscripts/*.R"]
+oncomosaic = ["data/*.yaml", "data/*.png", "data/*.fa", "rscripts/*.R"]

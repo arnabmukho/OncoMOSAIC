@@ -12,7 +12,6 @@ qc:
   fastp:
     qualified_quality_phred: 20
     length_required: 36
-    detect_adapter_for_pe: true
     cut_right: true
     cut_right_mean_quality: 20
 
