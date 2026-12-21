@@ -113,3 +113,12 @@ def test_pipe_runner(tmp_path):
                stdout=out))
     r.run()
     assert out.read_text().strip() == "3"
+
+
+def test_index_paths_match_pack_layout(tmp_path):
+    # packs are tarred from inside the pack dir: bwa pack holds bwa/GRCh38.*, extracted under root/bwa/
+    from oncomosaic.config import load_config
+    from oncomosaic.reference import Reference
+    r = Reference(load_config(), tmp_path)
+    assert r.bwa_index == tmp_path / "bwa" / "bwa" / "GRCh38"
+    assert r.hisat2_index == tmp_path / "hisat2" / "hisat2" / "GRCh38"

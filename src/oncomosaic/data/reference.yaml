@@ -7,8 +7,8 @@ dict: core/GRCh38.primary_assembly.genome.dict
 annotation: core/gencode.v50.primary_assembly.annotation.gtf.gz
 annotation_gff3: core/gencode.v50.primary_assembly.annotation.gff3.gz
 indexes:
-  bwa: bwa/GRCh38
-  hisat2: hisat2/GRCh38
+  bwa: bwa/bwa/GRCh38
+  hisat2: hisat2/hisat2/GRCh38
 # Sites-only resources published one file per chromosome (ks.<name>.<chr>.vcf.gz)
 known_sites:
   dbsnp: dbsnp138.sites

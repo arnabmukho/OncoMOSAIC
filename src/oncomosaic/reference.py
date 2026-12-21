@@ -141,15 +141,28 @@ class Reference:
         os.environ.setdefault("CURL_CA_BUNDLE", str(bundle_dir() / "share" / "cacert.pem"))
         os.environ.setdefault("HTS_PATH", "")
         bcf = find("bcftools")
+        # Only the chromosomes touched by the BED are downloaded (checksummed, resumable,
+        # TLS-verified), sliced locally to the padded targets, then deleted.
+        files = {f["name"]: f for f in self.manifest("knownsites")["files"]}
+        dl = out / "_dl"
         for key, name in self.cfg["known_sites"].items():
             pieces = []
             for chrom, regs in regions.items():
+                fn = f"ks.{name}.{chrom}.vcf.gz"
+                if fn not in files:
+                    continue
                 rfile = out / f"{chrom}.regions.txt"
                 rfile.write_text("".join(f"{chrom}\t{s}\t{e}\n" for s, e in regs))
+                src = dl / fn
+                for f in (fn, fn + ".tbi"):
+                    if f in files:
+                        fetch(f"{self.base_url()}/{f}", dl / f, files[f]["sha256"], files[f]["size"])
+                if not Path(str(src) + ".tbi").exists():
+                    subprocess.run([find("tabix"), "-p", "vcf", str(src)], check=True)
                 piece = out / f"{name}.{chrom}.vcf.gz"
-                url = f"{self.base_url()}/ks.{name}.{chrom}.vcf.gz"
-                _retry([bcf, "view", "-R", rfile, "-Oz", "-o", piece, url], f"{name} {chrom}")
+                _retry([bcf, "view", "-R", rfile, "-Oz", "-o", piece, src], f"{name} {chrom}", attempts=2)
                 pieces.append(piece)
+                src.unlink(missing_ok=True); Path(str(src) + ".tbi").unlink(missing_ok=True)
             _concat(pieces, out / f"{name}.vcf.gz")
             for p in pieces:
                 p.unlink(missing_ok=True)
