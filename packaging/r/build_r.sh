@@ -108,7 +108,7 @@ for p in "$LIBDIR"/*; do
 done
 rm -rf "$LIBDIR"/BH
 [ $WIN = 1 ] && rm -rf "$OUT/R"/{doc,Tcl,tests,include} || rm -rf "$OUT/R/lib/R"/{doc,include,tests}
-du -sh "$OUT/R" "$ANNO" 2>/dev/null || true
+du -sh "$OUT/R" 2>/dev/null || true
 # GRCh38 probe manifests and masks
 mkdir -p "$OUT/share/infinium"
 for a in HM450 EPIC EPICv2; do for k in manifest mask; do
