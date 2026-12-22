@@ -30,7 +30,7 @@ jobs:
           python3.12 packaging/app/make_icon.py
           python3.12 -m PyInstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools
-      - run: ANNO_OUT="$PWD/build/methanno" bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+      - run: bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
       - name: self-check in the build container
         run: |
           dist/OncoMOSAIC/oncomosaic-cli check
@@ -76,7 +76,7 @@ jobs:
           python packaging/app/make_icon.py
           pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/app/oncomosaic.spec
       - shell: msys2 {0}
-        run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && ANNO_OUT="$PWD/build/methanno" bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
+        run: bash packaging/tools/build.sh dist/OncoMOSAIC/tools && bash packaging/r/build_r.sh dist/OncoMOSAIC/tools
       - name: bundle the example data ("Try example")
         shell: bash
         run: |
@@ -125,6 +125,9 @@ jobs:
           "$A" cli example --dir "$PWD/ex" && "$A" cli validate "$PWD/ex/samplesheet.csv"
           "$A" cli setup                      # first-use download of the engines (Java/GATK, R/minfi)
           "$A" cli check
+          # real methylation analysis on the bundled 450K example (Noob needs the Illumina annotation)
+          (head -1 ex/samplesheet.csv; grep METH ex/samplesheet.csv) > ex/meth.csv
+          "$A" cli run ex/meth.csv -o mres --threads 2 && test -s mres/methylation/METH450K/beta_values.tsv
           "$A" --selftest
           mkdir -p t && cd t && printf 'sample,patient,type,assay,fastq_1,fastq_2,idat_prefix\nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,\nN,P,normal,WES,n1.fq.gz,n2.fq.gz,\nR,P,tumor,RNA,r1.fq.gz,,\n' > s.csv
           "$A" cli run s.csv --dry-run -o out --threads 2 --memory 4 | tail -2
@@ -154,6 +157,10 @@ jobs:
           C:\OncoMOSAIC\oncomosaic-cli.exe setup
           C:\OncoMOSAIC\oncomosaic-cli.exe check
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          C:\OncoMOSAIC\oncomosaic-cli.exe example --dir "$PWD\ex"
+          $rows = Get-Content ex\samplesheet.csv; ($rows[0], ($rows | Select-String METH)) | ForEach-Object { "$_" } | Set-Content -Encoding ascii ex\meth.csv
+          C:\OncoMOSAIC\oncomosaic-cli.exe run ex\meth.csv -o mres --threads 2
+          if (-not (Test-Path mres\methylation\METH450K\beta_values.tsv)) { exit 1 }
           C:\OncoMOSAIC\OncoMOSAIC.exe --selftest | Out-Host
           New-Item -ItemType Directory t | Out-Null; Set-Location t
           "sample,patient,type,assay,fastq_1,fastq_2,idat_prefix`nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,`nN,P,normal,WES,n1.fq.gz,n2.fq.gz,`n" | Out-File -Encoding utf8 s.csv

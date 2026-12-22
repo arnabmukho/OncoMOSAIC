@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oncomosaic"
-version = "0.1.2"
+version = "0.1.3"
 description = "Unified multi-omics cancer analysis: WES, WGS, RNA-seq and Illumina 450K/EPIC methylation from raw data to processed results"
 readme = "README.md"
 license = {text = "MIT"}

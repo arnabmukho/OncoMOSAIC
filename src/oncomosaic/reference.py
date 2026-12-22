@@ -60,8 +60,6 @@ class Reference:
 
     def packs_for(self, assays: set[str], whole_genome_known_sites: bool, funnorm: bool = False) -> list[str]:
         packs: list[str] = []
-        if funnorm and any(a.startswith("METH") for a in assays):
-            packs.append("methanno")              # Illumina annotation packages (Funnorm / quantile only, ~0.5 GB)
         for a in sorted(assays):
             key = "DNA" if a in {"WES", "WGS", "TARGETED"} else ("RNA" if a == "RNA" else None)
             for p in self.cfg["packs"].get(key, []) if key else []:
