@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer  # noqa: F401
+from .gui_theme import C, base_rgb, is_dark
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -13,9 +14,9 @@ STATE_COL = {PENDING: "#d9d1bf", RUNNING: "#f2b632", DONE: "#2f9e62", FAILED: "#
 
 def tint(hex_colour: str, amount: float) -> QColor:
     """Blend a colour towards white (amount 0 = colour, 1 = white)."""
-    c = QColor(hex_colour)
-    return QColor(int(c.red() + (255 - c.red()) * amount), int(c.green() + (255 - c.green()) * amount),
-                  int(c.blue() + (255 - c.blue()) * amount))
+    c = QColor(hex_colour); br, bg, bb = base_rgb()
+    return QColor(int(c.red() + (br - c.red()) * amount), int(c.green() + (bg - c.green()) * amount),
+                  int(c.blue() + (bb - c.blue()) * amount))
 
 
 class StatTile(QWidget):
@@ -50,22 +51,22 @@ class StatTile(QWidget):
         t = (_CLOCK["t"] * 0.22 + self.phase) % 1.6 - 0.3
         sx = r.left() + r.width() * t
         sheen = _LG(QPointF(sx - 60, r.top()), QPointF(sx + 60, r.bottom()))
-        sheen.setColorAt(0, QColor(255, 255, 255, 0)); sheen.setColorAt(0.5, QColor(255, 255, 255, 120))
-        sheen.setColorAt(1, QColor(255, 255, 255, 0))
+        sheen.setColorAt(0, C(255, 255, 255, 0)); sheen.setColorAt(0.5, C(255, 255, 255, 22 if is_dark() else 120))
+        sheen.setColorAt(1, C(255, 255, 255, 0))
         p.setPen(Qt.NoPen); p.setBrush(sheen); p.drawRoundedRect(r, 16, 16)
-        glow = QColor(self.colour); glow.setAlpha(int(90 + 60 * math.sin(_CLOCK["t"] * 1.5 + self.phase * 6)))
+        glow = C(self.colour); glow.setAlpha(int(90 + 60 * math.sin(_CLOCK["t"] * 1.5 + self.phase * 6)))
         p.setPen(QPen(glow, 1.6)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
         # badge
         d = 46
         badge = QRectF(r.left() + 18, r.center().y() - d / 2, d, d)
-        p.setPen(Qt.NoPen); p.setBrush(QColor(self.colour)); p.drawEllipse(badge)
+        p.setPen(Qt.NoPen); p.setBrush(C(self.colour)); p.drawEllipse(badge)
         f = QFont(self.font()); f.setBold(True); f.setPointSizeF(10.5 if len(self.mono) > 2 else 12)
-        p.setFont(f); p.setPen(QColor("white")); p.drawText(badge, Qt.AlignCenter, self.mono)
+        p.setFont(f); p.setPen(C("white")); p.drawText(badge, Qt.AlignCenter, self.mono)
         # value + caption
         x = badge.right() + 16
         f = QFont("Segoe UI"); f.setPointSize(22); f.setWeight(QFont.DemiBold); p.setFont(f); p.setPen(tint(self.colour, -0.0).darker(135))
         p.drawText(QRectF(x, r.top() + 10, r.width() - x, 42), Qt.AlignLeft | Qt.AlignVCenter, str(self.value))
-        f = QFont(self.font()); f.setPointSizeF(9); p.setFont(f); p.setPen(QColor("#6f685b"))
+        f = QFont(self.font()); f.setPointSizeF(9); p.setFont(f); p.setPen(C("#6f685b"))
         p.drawText(QRectF(x, r.top() + 50, r.width() - x, 26), Qt.AlignLeft | Qt.AlignVCenter, self.caption)
 
 
@@ -161,11 +162,11 @@ class PipelineMap(QWidget):
             band = QRectF(0, y0, W - 1, lane_h - 12)
             p.setPen(Qt.NoPen); p.setBrush(tint(colour, 0.93 if active else 0.97)); p.drawRoundedRect(band, 14, 14)
             # lane label
-            p.setBrush(QColor(colour) if active else tint(colour, 0.6))
+            p.setBrush(C(colour) if active else tint(colour, 0.6))
             p.drawRoundedRect(QRectF(0, y0, 6, lane_h - 12), 3, 3)
-            f = QFont("Georgia"); f.setPointSize(12); p.setFont(f); p.setPen(QColor("#1d2d50" if active else "#a49b88"))
+            f = QFont("Georgia"); f.setPointSize(12); p.setFont(f); p.setPen(C("#1d2d50" if active else "#a49b88"))
             p.drawText(QRectF(18, y0 + 12, label_w, 24), Qt.AlignLeft, title)
-            f = QFont(self.font()); f.setPointSizeF(8); p.setFont(f); p.setPen(QColor("#8a8272"))
+            f = QFont(self.font()); f.setPointSizeF(8); p.setFont(f); p.setPen(C("#8a8272"))
             p.drawText(QRectF(18, y0 + 36, label_w, 18), Qt.AlignLeft, {"DNA": "WES · WGS · panel", "RNA": "total RNA-seq",
                                                                       "METH": "450K · EPIC · EPICv2"}[lane])
             # nodes
@@ -194,28 +195,28 @@ class PipelineMap(QWidget):
         path = QPainterPath(a)
         mx = (a.x() + b.x()) / 2
         path.cubicTo(QPointF(mx, a.y()), QPointF(mx, b.y()), b)
-        p.setPen(QPen(QColor("#b9ae96" if active else "#ddd5c4"), 2)); p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(C("#b9ae96" if active else "#ddd5c4"), 2)); p.setBrush(Qt.NoBrush)
         p.drawPath(path)
-        p.setBrush(QColor("#b9ae96" if active else "#ddd5c4")); p.setPen(Qt.NoPen)
+        p.setBrush(C("#b9ae96" if active else "#ddd5c4")); p.setPen(Qt.NoPen)
         p.drawPolygon([b, QPointF(b.x() - 7, b.y() - 4), QPointF(b.x() - 7, b.y() + 4)])
 
     def _node(self, p, r: QRectF, text, state, lane_colour, active):
-        col = QColor(STATE_COL[state])
+        col = C(STATE_COL[state])
         if state == RUNNING:                         # pulsing halo
             a = int(70 + 60 * (1 + math.sin(self.phase)) / 2)
-            halo = QColor(col); halo.setAlpha(a)
+            halo = C(col); halo.setAlpha(a)
             p.setPen(Qt.NoPen); p.setBrush(halo)
             p.drawRoundedRect(r.adjusted(-6, -6, 6, 6), 14, 14)
         if state == PENDING:
-            p.setPen(QPen(tint(lane_colour, 0.45) if active else QColor("#e4ddcf"), 1.5))
-            p.setBrush(QColor("#fffdf8"))
+            p.setPen(QPen(tint(lane_colour, 0.45) if active else C("#e4ddcf"), 1.5))
+            p.setBrush(C("#fffdf8"))
         else:
             p.setPen(Qt.NoPen); p.setBrush(col)
         p.drawRoundedRect(r, 10, 10)
         # status glyph
         glyph = {DONE: "✓", SKIPPED: "✓", FAILED: "✕", RUNNING: "●", PENDING: ""}[state]
         f = QFont(self.font()); f.setPointSizeF(8.8); f.setBold(state != PENDING); p.setFont(f)
-        p.setPen(QColor("white") if state != PENDING else QColor("#5d574b" if active else "#b5ad9c"))
+        p.setPen(C("white") if state != PENDING else C("#5d574b" if active else "#b5ad9c"))
         label = f"{glyph}  {text}" if glyph else text
         p.drawText(r, Qt.AlignCenter, label)
 
@@ -233,15 +234,15 @@ class Legend(QWidget):
         x = 0
         for lid in ("DNA", "RNA", "METH", "REF", "QC"):
             col, name = LINES[lid]
-            p.setPen(QPen(QColor(col), 6, Qt.SolidLine, Qt.RoundCap)); p.drawLine(QPointF(x + 3, 11), QPointF(x + 25, 11))
-            p.setPen(QColor("#4b463c")); short = name.split(":")[0]
+            p.setPen(QPen(C(col), 6, Qt.SolidLine, Qt.RoundCap)); p.drawLine(QPointF(x + 3, 11), QPointF(x + 25, 11))
+            p.setPen(C("#4b463c")); short = name.split(":")[0]
             p.drawText(QRectF(x + 32, 0, 150, 22), Qt.AlignVCenter, short)
             x += 40 + p.fontMetrics().horizontalAdvance(short) + 18
         x = 0
         for st, name, col in ((PENDING, "waiting", "#ffffff"), (RUNNING, "running", STATE_COL[RUNNING]),
                               (DONE, "completed", STATE_COL[DONE]), (FAILED, "failed", STATE_COL[FAILED])):
-            p.setPen(QPen(QColor("#14213d"), 2)); p.setBrush(QColor(col)); p.drawEllipse(QPointF(x + 8, 34), 6, 6)
-            p.setPen(QColor("#4b463c")); p.drawText(QRectF(x + 20, 24, 90, 22), Qt.AlignVCenter, name)
+            p.setPen(QPen(C("#14213d"), 2)); p.setBrush(C(col)); p.drawEllipse(QPointF(x + 8, 34), 6, 6)
+            p.setPen(C("#4b463c")); p.drawText(QRectF(x + 20, 24, 90, 22), Qt.AlignVCenter, name)
             x += 100
 
 
@@ -281,7 +282,7 @@ class AuroraSidebar(QFrame):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         g = QLinearGradient(0, 0, w * 0.4, h)
-        g.setColorAt(0, QColor("#24123a")); g.setColorAt(0.55, QColor("#16233f")); g.setColorAt(1, QColor("#0c3a40"))
+        g.setColorAt(0, C("#24123a")); g.setColorAt(0.55, C("#16233f")); g.setColorAt(1, C("#0c3a40"))
         p.fillRect(self.rect(), g)
         t = _CLOCK["t"]
         for col, fx, fy, speed in self.BLOBS:
@@ -289,11 +290,11 @@ class AuroraSidebar(QFrame):
             cy = h * (fy + 0.05 * math.cos(t * 0.3 * speed + fx * 5))
             r = w * 0.95
             rg = QRadialGradient(QPointF(cx, cy), r)
-            c = QColor(col); c.setAlpha(70); rg.setColorAt(0, c); c.setAlpha(0); rg.setColorAt(1, c)
+            c = C(col); c.setAlpha(70); rg.setColorAt(0, c); c.setAlpha(0); rg.setColorAt(1, c)
             p.setPen(Qt.NoPen); p.setBrush(rg); p.drawEllipse(QPointF(cx, cy), r, r)
         # fine sheen on the right edge
         edge = QLinearGradient(w - 1, 0, w - 1, h)
-        edge.setColorAt(0, QColor(255, 255, 255, 0)); edge.setColorAt(0.5, QColor(255, 255, 255, 50)); edge.setColorAt(1, QColor(255, 255, 255, 0))
+        edge.setColorAt(0, C(255, 255, 255, 0)); edge.setColorAt(0.5, C(255, 255, 255, 50)); edge.setColorAt(1, C(255, 255, 255, 0))
         p.setPen(QPen(edge, 1)); p.drawLine(w - 1, 0, w - 1, h)
 
 
@@ -302,7 +303,7 @@ class GlowCard(QFrame):
 
     def __init__(self, colour: str = "#14213d"):
         super().__init__()
-        self.colour = QColor(colour); self.offset = (hash(colour) % 360)
+        self.colour = C(colour); self.offset = (hash(colour) % 360)
         self.setObjectName("glowcard"); self.setAttribute(Qt.WA_StyledBackground, False)
         _subscribe(self)
 
@@ -312,18 +313,18 @@ class GlowCard(QFrame):
         c = self.colour
         # outer soft halo
         for i, a in enumerate((18, 10, 5)):
-            halo = QColor(c); halo.setAlpha(a)
+            halo = C(c); halo.setAlpha(a)
             p.setPen(QPen(halo, 2)); p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r.adjusted(-2 - i * 2, -2 - i * 2, 2 + i * 2, 2 + i * 2), 18 + i * 2, 18 + i * 2)
         # body: warm paper with a whisper of the layer colour at the top
         body = QLinearGradient(r.topLeft(), r.bottomLeft())
-        body.setColorAt(0, tint(c.name(), 0.93)); body.setColorAt(0.35, QColor("#fffdf8")); body.setColorAt(1, QColor("#fffdf8"))
+        body.setColorAt(0, tint(c.name(), 0.93)); body.setColorAt(0.35, C("#fffdf8")); body.setColorAt(1, C("#fffdf8"))
         p.setPen(Qt.NoPen); p.setBrush(body); p.drawRoundedRect(r, 16, 16)
         # rotating illuminated border
         ang = (self.offset + _CLOCK["t"] * 14) % 360
         cg = QConicalGradient(r.center(), -ang)
         base = tint(c.name(), 0.55)
-        bright = QColor(c); bright.setAlpha(255)
+        bright = C(c); bright.setAlpha(255)
         cg.setColorAt(0.0, bright); cg.setColorAt(0.08, base); cg.setColorAt(0.5, tint(c.name(), 0.7))
         cg.setColorAt(0.92, base); cg.setColorAt(1.0, bright)
         p.setPen(QPen(cg, 2.2)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)

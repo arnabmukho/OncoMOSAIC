@@ -9,16 +9,17 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from .gui_theme import C, base_rgb
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QRadialGradient
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView
 
 PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
 ST_COL = {RUNNING: QColor("#f2b632"), DONE: QColor("#2f9e62"), FAILED: QColor("#d64541")}
-INK = QColor("#14213d")
 
 
 def tint_q(c: QColor, k: float) -> QColor:
-    return QColor(int(c.red() + (255 - c.red()) * k), int(c.green() + (255 - c.green()) * k), int(c.blue() + (255 - c.blue()) * k))
+    br, bg, bb = base_rgb()
+    return QColor(int(c.red() + (br - c.red()) * k), int(c.green() + (bg - c.green()) * k), int(c.blue() + (bb - c.blue()) * k))
 
 BASES = ["#2fae6b", "#3a9bdc", "#f2b632", "#ff6b6b"]
 BASE_DARK = {"A": "#2f9e62", "C": "#2f7fc4", "G": "#d4920f", "T": "#d64541"}
@@ -121,7 +122,7 @@ class Track(QGraphicsItem):
     def __init__(self, line, a, b):
         super().__init__()
         self.line, self.a, self.b = line, a, b
-        self.colour = QColor(LINES[line][0])
+        self.colour = C(LINES[line][0])
         self.active = True
         self.train = None                     # 0..1 progress of the animated train, None = idle
         self.setZValue(-1)
@@ -158,9 +159,9 @@ class Track(QGraphicsItem):
     def paint(self, p, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
         st = self.state()
-        base = QColor(self.colour)
+        base = C(self.colour)
         if not self.active:
-            base = QColor("#e3dccd")
+            base = C("#e3dccd")
         elif st == PENDING:
             base.setAlpha(70)
         width = 9 if self.line not in ("QC",) else 6
@@ -168,10 +169,10 @@ class Track(QGraphicsItem):
         if self.line == "REF":
             # reference "cable": green rail with a light core and flowing dashes once it is in use
             p.setPen(QPen(base, 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.setBrush(Qt.NoBrush); p.drawPath(self.path)
-            core = QColor("#ffffff"); core.setAlpha(230 if self.active else 120)
+            core = C("#ffffff"); core.setAlpha(230 if self.active else 120)
             p.setPen(QPen(core, 2.6, Qt.SolidLine, Qt.RoundCap)); p.drawPath(self.path)
             if self.active and st != PENDING:
-                dash = QPen(QColor(LINES["REF"][0]).darker(120), 2.6, Qt.CustomDashLine, Qt.FlatCap)
+                dash = QPen(C(LINES["REF"][0]).darker(120), 2.6, Qt.CustomDashLine, Qt.FlatCap)
                 dash.setDashPattern([2.5, 3.5]); dash.setDashOffset(-(_now() * 6) % 6)
                 p.setPen(dash); p.drawPath(self.path)
             if self.active:
@@ -181,8 +182,8 @@ class Track(QGraphicsItem):
                 f = QFont("Segoe UI"); f.setPointSizeF(7.5); f.setBold(True); p.setFont(f)
                 wtag = p.fontMetrics().horizontalAdvance(txt) + 14
                 box = QRectF(end.x() + 10, y - 9, wtag, 18)
-                p.setPen(QPen(base, 1.2)); p.setBrush(QColor("#f3fbf6")); p.drawRoundedRect(box, 9, 9)
-                p.setPen(QColor(LINES["REF"][0]).darker(140)); p.drawText(box, Qt.AlignCenter, txt)
+                p.setPen(QPen(base, 1.2)); p.setBrush(C("#f3fbf6")); p.drawRoundedRect(box, 9, 9)
+                p.setPen(C(LINES["REF"][0]).darker(140)); p.drawText(box, Qt.AlignCenter, txt)
             return
         p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawPath(self.path)
         if st == RUNNING and self.train is not None and self.active:
@@ -191,12 +192,12 @@ class Track(QGraphicsItem):
             lit = QPainterPath(self.path.pointAtPercent(0))
             for i in range(1, n + 1):
                 lit.lineTo(self.path.pointAtPercent(min(1.0, self.train * i / n)))
-            p.setPen(QPen(QColor(self.colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.drawPath(lit)
+            p.setPen(QPen(C(self.colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.drawPath(lit)
             pt = self.path.pointAtPercent(self.train)
             g = QRadialGradient(pt, 16)
-            g.setColorAt(0, QColor(255, 240, 180, 255)); g.setColorAt(0.35, QColor(242, 182, 50, 220)); g.setColorAt(1, QColor(242, 182, 50, 0))
+            g.setColorAt(0, C(255, 240, 180, 255)); g.setColorAt(0.35, C(242, 182, 50, 220)); g.setColorAt(1, C(242, 182, 50, 0))
             p.setPen(Qt.NoPen); p.setBrush(g); p.drawEllipse(pt, 16, 16)
-            p.setBrush(QColor("white")); p.drawEllipse(pt, 3.5, 3.5)
+            p.setBrush(C("white")); p.drawEllipse(pt, 3.5, 3.5)
 
 
 class Node(QGraphicsObject):
@@ -249,29 +250,29 @@ class Station(Node):
             for k, base in ((0, 1.0), (1, 0.5)):
                 ph = (self.pulse / (2 * math.pi) + k * 0.5) % 1.0
                 rr = R + 4 + ph * 18
-                c = QColor(ST_COL[RUNNING]); c.setAlpha(int(170 * (1 - ph) * base))
+                c = C(ST_COL[RUNNING]); c.setAlpha(int(170 * (1 - ph) * base))
                 p.setPen(QPen(c, 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(QPointF(0, 0), rr, rr)
         if self.state in (DONE, FAILED, RUNNING):
             glow = QRadialGradient(QPointF(0, 0), R + 12)
-            c = QColor(ST_COL[self.state]); c.setAlpha(110); glow.setColorAt(0.5, c); c.setAlpha(0); glow.setColorAt(1, c)
+            c = C(ST_COL[self.state]); c.setAlpha(110); glow.setColorAt(0.5, c); c.setAlpha(0); glow.setColorAt(1, c)
             p.setPen(Qt.NoPen); p.setBrush(glow); p.drawEllipse(QPointF(0, 0), R + 12, R + 12)
-        fill = ST_COL.get(self.state, QColor("white"))
-        p.setPen(QPen(QColor("#c9c0ad") if dim else INK, 3)); p.setBrush(fill if not dim else QColor("#f4efe4"))
+        fill = ST_COL.get(self.state, C("white"))
+        p.setPen(QPen(C("#c9c0ad") if dim else C("#14213d"), 3)); p.setBrush(fill if not dim else C("#f4efe4"))
         p.drawEllipse(QPointF(0, 0), R, R)
-        p.setPen(QPen(QColor("white"), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(C("white"), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         if self.state == DONE:
             p.drawPolyline([QPointF(-5, 0), QPointF(-1.5, 4), QPointF(5.5, -4)])
         elif self.state == FAILED:
             p.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5)); p.drawLine(QPointF(4.5, -4.5), QPointF(-4.5, 4.5))
         elif self.state == RUNNING:
-            p.setPen(Qt.NoPen); p.setBrush(QColor("white")); p.drawEllipse(QPointF(0, 0), 3.5, 3.5)
+            p.setPen(Qt.NoPen); p.setBrush(C("white")); p.drawEllipse(QPointF(0, 0), 3.5, 3.5)
         if self.state == RUNNING and getattr(self, "pct", None) is not None:
             chip = QRectF(14, -30, 44, 18)
             p.setPen(Qt.NoPen); p.setBrush(ST_COL[RUNNING]); p.drawRoundedRect(chip, 9, 9)
             fc = QFont("Segoe UI"); fc.setPointSizeF(8); fc.setBold(True); p.setFont(fc)
-            p.setPen(INK); p.drawText(chip, Qt.AlignCenter, f"{int(self.pct)}%")
+            p.setPen(C("#14213d")); p.drawText(chip, Qt.AlignCenter, f"{int(self.pct)}%")
         f = QFont("Segoe UI"); f.setPointSizeF(9); f.setBold(True); p.setFont(f)
-        p.setPen(QColor("#b9b09d") if dim else QColor("#1b1f2a"))
+        p.setPen(C("#b9b09d") if dim else C("#1b1f2a"))
         rect = QRectF(-70, -46, 140, 26) if self.where == "above" else QRectF(-70, 20, 140, 26)
         p.drawText(rect, Qt.AlignHCenter | (Qt.AlignBottom if self.where == "above" else Qt.AlignTop), self.label)
 
@@ -304,44 +305,44 @@ class FileBadge(Node):
                     x = cx - 16 + i * 0.8
                     y = cy + 9 * math.sin(i / 40 * 2 * math.pi + k * math.pi)
                     path.moveTo(x, y) if i == 0 else path.lineTo(x, y)
-                p.setPen(QPen(c if k == 0 else QColor(LINES["RNA"][0]), 2.6, Qt.SolidLine, Qt.RoundCap))
+                p.setPen(QPen(c if k == 0 else C(LINES["RNA"][0]), 2.6, Qt.SolidLine, Qt.RoundCap))
                 p.setBrush(Qt.NoBrush); p.drawPath(path)
             for i, col in zip(range(1, 8), BASES * 2):
                 x = cx - 16 + i * 4
                 y = 9 * math.sin(i * 4 / 32 * 2 * math.pi)
-                p.setPen(QPen(QColor(col), 1.8, Qt.SolidLine, Qt.RoundCap))
+                p.setPen(QPen(C(col), 1.8, Qt.SolidLine, Qt.RoundCap))
                 p.drawLine(QPointF(x, cy - abs(y) + 1.5), QPointF(x, cy + abs(y) - 1.5))
         elif self.label == "fasta":          # reference sequence
             f = QFont("Consolas"); f.setPointSizeF(10); f.setBold(True); p.setFont(f)
             for r_, row in enumerate(["ACGT", "GATC"]):
                 for k, ch in enumerate(row):
-                    p.setPen(QColor(BASE_DARK[ch])); p.drawText(QRectF(cx - 18 + k * 9, cy - 13 + r_ * 13, 9, 13), Qt.AlignCenter, ch)
+                    p.setPen(C(BASE_DARK[ch])); p.drawText(QRectF(cx - 18 + k * 9, cy - 13 + r_ * 13, 9, 13), Qt.AlignCenter, ch)
         elif self.label == "bam":            # coverage curve over stacked reads
             cov = QPainterPath(QPointF(cx - 17, cy - 2))
             cov.cubicTo(cx - 8, cy - 18, cx + 2, cy - 4, cx + 8, cy - 14); cov.quadTo(cx + 13, cy - 18, cx + 17, cy - 2)
             cov.closeSubpath()
-            fill = QColor(c); fill.setAlpha(70); p.setBrush(fill); p.setPen(QPen(c, 1.4)); p.drawPath(cov)
+            fill = C(c); fill.setAlpha(70); p.setBrush(fill); p.setPen(QPen(c, 1.4)); p.drawPath(cov)
             p.setPen(Qt.NoPen)
             for i, (dx, ln) in enumerate([(-17, 18), (-6, 20), (-13, 15), (2, 15)]):
                 p.setBrush(dark if i % 2 == 0 else c); p.drawRoundedRect(QRectF(cx + dx, cy + 1 + i * 4.2, ln, 3), 1.5, 1.5)
         elif self.label == "vcf":            # mutation lollipops on a gene track
-            p.setBrush(QColor("#d7dde6")); p.drawRoundedRect(QRectF(cx - 18, cy + 9, 36, 5), 2.5, 2.5)
+            p.setBrush(C("#d7dde6")); p.drawRoundedRect(QRectF(cx - 18, cy + 9, 36, 5), 2.5, 2.5)
             p.setBrush(c); p.drawRoundedRect(QRectF(cx - 8, cy + 8, 13, 7), 2, 2)
             for dx, h, col in [(-12, 12, "#e85d5d"), (-2, 21, "#e85d5d"), (8, 9, "#f2b632"), (14, 16, "#2f9e62")]:
-                p.setPen(QPen(QColor("#8a93a3"), 1.2)); p.drawLine(QPointF(cx + dx, cy + 9), QPointF(cx + dx, cy + 9 - h))
-                p.setPen(QPen(QColor("white"), 1)); p.setBrush(QColor(col)); p.drawEllipse(QPointF(cx + dx, cy + 9 - h), 3.6, 3.6)
+                p.setPen(QPen(C("#8a93a3"), 1.2)); p.drawLine(QPointF(cx + dx, cy + 9), QPointF(cx + dx, cy + 9 - h))
+                p.setPen(QPen(C("white"), 1)); p.setBrush(C(col)); p.drawEllipse(QPointF(cx + dx, cy + 9 - h), 3.6, 3.6)
         elif self.label == "tsv":            # expression / beta heat map
             for r_ in range(4):
                 for k in range(5):
                     v = ((r_ * 7 + k * 11 + 3) % 10) / 10
-                    col = QColor(c); col.setAlphaF(0.18 + 0.82 * v)
+                    col = C(c); col.setAlphaF(0.18 + 0.82 * v)
                     p.setBrush(col); p.drawRoundedRect(QRectF(cx - 18 + k * 7.4, cy - 14 + r_ * 7.4, 6.2, 6.2), 1.4, 1.4)
         elif self.label == "idat":           # Infinium bead array, two-colour fluorescence
             for r_ in range(4):
                 for k in range(5):
                     off = 3.6 if r_ % 2 else 0
                     v = (r_ * 5 + k * 3) % 4
-                    col = QColor("#e8505b") if v == 0 else QColor("#36b37e") if v == 1 else QColor("#f2b632") if v == 2 else QColor("#d8d2c4")
+                    col = C("#e8505b") if v == 0 else C("#36b37e") if v == 1 else C("#f2b632") if v == 2 else C("#d8d2c4")
                     g = QRadialGradient(QPointF(cx - 16 + k * 7.6 + off - 0.8, cy - 12 + r_ * 7.2 - 0.8), 3.4)
                     g.setColorAt(0, col.lighter(150)); g.setColorAt(1, col)
                     p.setBrush(g); p.drawEllipse(QPointF(cx - 16 + k * 7.6 + off, cy - 12 + r_ * 7.2), 2.9, 2.9)
@@ -349,7 +350,7 @@ class FileBadge(Node):
     def paint(self, p, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
         dim = not self.active
-        c = QColor(LINES[self.line][0]) if not dim else QColor("#cfc6b3")
+        c = C(LINES[self.line][0]) if not dim else C("#cfc6b3")
         w, h, fold, rad = self.W, self.H, 15, 9
         x0, y0 = -w / 2, -h / 2
         def doc(dx=0, dy=0):
@@ -360,10 +361,10 @@ class FileBadge(Node):
             q.quadTo(x0 + dx, y0 + dy, x0 + rad + dx, y0 + dy); return q
         # layered shadow for depth
         for k, a_ in ((6, 18), (3, 30)):
-            p.setPen(Qt.NoPen); p.setBrush(QColor(20, 33, 61, 0 if dim else a_)); p.drawPath(doc(0, k))
+            p.setPen(Qt.NoPen); p.setBrush(C(20, 33, 61, 0 if dim else a_)); p.drawPath(doc(0, k))
         page = doc()
         bg = QLinearGradient(QPointF(0, y0), QPointF(0, y0 + h))
-        bg.setColorAt(0, QColor("#ffffff")); bg.setColorAt(1, tint_q(c, 0.92))
+        bg.setColorAt(0, C("#ffffff")); bg.setColorAt(1, tint_q(c, 0.92))
         p.setBrush(bg); p.setPen(QPen(tint_q(c, 0.45), 1.3)); p.drawPath(page)
         # folded corner
         corner = QPainterPath(); corner.moveTo(x0 + w - fold, y0); corner.lineTo(x0 + w - fold, y0 + fold - 4)
@@ -379,15 +380,15 @@ class FileBadge(Node):
         bgr = QLinearGradient(band.topLeft(), band.topRight()); bgr.setColorAt(0, c.darker(110)); bgr.setColorAt(1, c.lighter(110))
         p.setBrush(bgr); p.drawRect(band); p.restore()
         f = QFont("Segoe UI"); f.setPointSizeF(8.5); f.setBold(True); f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2); p.setFont(f)
-        p.setPen(QColor("white")); p.drawText(band, Qt.AlignCenter, self.label.upper())
+        p.setPen(C("white")); p.drawText(band, Qt.AlignCenter, self.label.upper())
         # progress ring for output files
         if self.pct and not dim:
             rr = QRectF(x0 - 13, y0 - 13, 28, 28)
-            p.setPen(Qt.NoPen); p.setBrush(QColor("#fffdf8")); p.drawEllipse(rr)
-            p.setPen(QPen(QColor("#e8e0cf"), 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(rr.adjusted(3, 3, -3, -3))
+            p.setPen(Qt.NoPen); p.setBrush(C("#fffdf8")); p.drawEllipse(rr)
+            p.setPen(QPen(C("#e8e0cf"), 3)); p.setBrush(Qt.NoBrush); p.drawEllipse(rr.adjusted(3, 3, -3, -3))
             ring = ST_COL[DONE] if self.pct >= 100 else ST_COL[RUNNING]
             p.setPen(QPen(ring, 3, Qt.SolidLine, Qt.RoundCap)); p.drawArc(rr.adjusted(3, 3, -3, -3), 90 * 16, -int(self.pct * 3.6 * 16))
-            f.setPointSizeF(6.5); f.setLetterSpacing(QFont.AbsoluteSpacing, 0); p.setFont(f); p.setPen(INK)
+            f.setPointSizeF(6.5); f.setLetterSpacing(QFont.AbsoluteSpacing, 0); p.setFont(f); p.setPen(C("#14213d"))
             p.drawText(rr, Qt.AlignCenter, f"{int(self.pct)}")
 
 
@@ -448,8 +449,8 @@ class PipelineGraph(QGraphicsView):
         super().mouseDoubleClickEvent(e)
 
     def drawBackground(self, p, rect):
-        p.fillRect(rect, QColor("#fcfaf5"))
-        p.setPen(QPen(QColor("#ebe4d4"), 1.4))
+        p.fillRect(rect, C("#fcfaf5"))
+        p.setPen(QPen(C("#ebe4d4"), 1.4))
         step = 24
         x0, y0 = int(rect.left()) - int(rect.left()) % step, int(rect.top()) - int(rect.top()) % step
         p.drawPoints([QPointF(x, y) for x in range(x0, int(rect.right()) + step, step)

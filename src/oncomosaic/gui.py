@@ -26,6 +26,8 @@ from .reference import Reference
 from .gui_graph import PipelineGraph
 from .samplesheet import normalise_assay
 from .gui_widgets import AuroraSidebar, GlowCard, Legend, StatTile
+from . import gui_theme
+from .gui_theme import C
 
 COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
 
@@ -66,7 +68,7 @@ QPushButton:disabled {{ color: #b5ad9c; }}
 #primary:hover {{ background: #cf4a24; }}
 #primary:disabled {{ background: #e9b9a8; }}
 #ghost {{ background: transparent; border: 1px solid #d5ccb6; }}
-QLineEdit, QSpinBox, QComboBox {{ background: white; border: 1px solid #d9d0bc; border-radius: 7px;
+QLineEdit, QSpinBox, QComboBox {{ background: #ffffff; border: 1px solid #d9d0bc; border-radius: 7px;
     padding: 6px 8px; min-height: 22px; selection-background-color: {ACCENT}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
@@ -86,6 +88,16 @@ QProgressBar {{ background: #ebe3d2; border: none; border-radius: 10px; text-ali
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {DNA}, stop:0.5 {RNA}, stop:1 {METH});
     border-radius: 10px; }}
 QScrollArea {{ border: none; background: transparent; }}
+QMessageBox, QDialog, QFileDialog {{ background: {PAPER}; }}
+QMessageBox QLabel {{ color: {TEXT}; background: transparent; }}
+QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
+QComboBox QAbstractItemView, QMenu {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
+    selection-background-color: {ACCENT}; selection-color: white; }}
+#themelabel {{ color: #8a9bb5; font-size: 8pt; letter-spacing: 1px; }}
+#theme {{ background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #c9d3e3;
+    padding: 5px 0; border-radius: 0; font-size: 8.5pt; }}
+#theme:hover {{ background: rgba(255,255,255,0.12); color: white; }}
+#theme:checked {{ background: rgba(242,182,50,0.22); border-color: #f2b632; color: white; font-weight: 600; }}
 """
 
 
@@ -147,12 +159,12 @@ class Toggle(QCheckBox):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         w, h = 38, 20; y = (self.height() - h) // 2
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(NORMAL if self.isChecked() else "#d6cdbb"))
+        p.setBrush(C(NORMAL if self.isChecked() else "#d6cdbb"))
         p.drawRoundedRect(0, y, w, h, h / 2, h / 2)
         p.setBrush(QColor("white"))
         x = w - h + 2 if self.isChecked() else 2
         p.drawEllipse(x, y + 2, h - 4, h - 4)
-        p.setPen(QColor(TEXT if self.isEnabled() else MUTED))
+        p.setPen(C(TEXT if self.isEnabled() else MUTED))
         p.drawText(w + 10, 0, self.width() - w - 10, self.height(), Qt.AlignVCenter | Qt.AlignLeft, self.text())
 
 
@@ -221,6 +233,7 @@ class Main(QMainWindow):
             b.clicked.connect(lambda _=False, i=i: self.go(i))
             v.addWidget(b); self.nav.append(b)
         v.addStretch()
+        v.addWidget(self._theme_switch())
         mem = psutil.virtual_memory().total / 2**30
         cores = psutil.cpu_count(logical=False) or os.cpu_count()
         info = label(f"This computer\n{cores} cores · {mem:.0f} GB RAM\n"
@@ -229,6 +242,37 @@ class Main(QMainWindow):
         info.setContentsMargins(22, 0, 0, 0)
         v.addWidget(info)
         return sb
+
+    def _theme_switch(self):
+        box = QWidget(); bv = QVBoxLayout(box); bv.setContentsMargins(22, 0, 22, 16); bv.setSpacing(6)
+        bv.addWidget(label("APPEARANCE", "themelabel"))
+        row = QHBoxLayout(); row.setSpacing(0)
+        self.theme_btns = {}
+        for mode, text in (("light", "☀ Light"), ("dark", "☾ Dark"), ("system", "◐ System")):
+            b = QPushButton(text); b.setObjectName("theme"); b.setCheckable(True); b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, m=mode: self.set_theme(m))
+            row.addWidget(b); self.theme_btns[mode] = b
+        self.theme_btns["light"].setStyleSheet("border-top-left-radius: 7px; border-bottom-left-radius: 7px;")
+        self.theme_btns["system"].setStyleSheet("border-top-right-radius: 7px; border-bottom-right-radius: 7px;")
+        bv.addLayout(row)
+        self.theme_btns[gui_theme.saved_mode()].setChecked(True)
+        return box
+
+    def set_theme(self, mode):
+        gui_theme.save_mode(mode)
+        for m, b in self.theme_btns.items():
+            b.setChecked(m == mode)
+        gui_theme.apply(QApplication.instance(), mode, QSS)
+        self.refresh_colours()
+
+    def refresh_colours(self):
+        """Re-colour items that carry an explicit colour (table cells, step list)."""
+        if hasattr(self, "steps"):
+            for i in range(self.steps.count()):
+                it = self.steps.item(i)
+                c = it.data(Qt.UserRole)
+                if c:
+                    it.setForeground(C(c))
 
     def go(self, i):
         self.pages.setCurrentIndex(i)
@@ -565,7 +609,8 @@ class Main(QMainWindow):
             self.proc.kill()
 
     def _step(self, text, colour, glyph):
-        it = QListWidgetItem(f"{glyph}  {text}"); it.setForeground(QColor(colour)); self.steps.addItem(it)
+        it = QListWidgetItem(f"{glyph}  {text}"); it.setForeground(C(colour)); it.setData(Qt.UserRole, colour)
+        self.steps.addItem(it)
         self.steps.scrollToBottom()
 
     def _read(self):
@@ -637,14 +682,21 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OncoMOSAIC")
     app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
+    gui_theme.apply(app, gui_theme.saved_mode(), QSS)
+    try:   # follow the OS when the user picked "System"
+        app.styleHints().colorSchemeChanged.connect(
+            lambda *_: gui_theme.apply(app, "system", QSS) if gui_theme.saved_mode() == "system" else None)
+    except Exception:
+        pass
     icon = resources.files("oncomosaic.data").joinpath("icon.png")
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     m = Main(); m.show()
     if selftest:                       # CI check: build every page, paint, exit
-        for i in range(4):
-            m.go(i); app.processEvents()
+        for mode in ("dark", "light"):
+            gui_theme.apply(app, mode, QSS)
+            for i in range(4):
+                m.go(i); app.processEvents()
         ok = not m.grab().isNull()
         print("GUI selftest", "OK" if ok else "FAILED")
         sys.exit(0 if ok else 1)
