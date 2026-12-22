@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
 MODES = ("system", "light", "dark")
@@ -108,4 +109,5 @@ def apply(app, mode: str, stylesheet: str) -> None:
         sc = getattr(w, "scene", None)
         if callable(sc) and sc() is not None:
             sc().update()
-        w.update()
+        # QWidget.update explicitly: item views overload update(index) and reject a bare call
+        QWidget.update(w)

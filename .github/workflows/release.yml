@@ -158,7 +158,7 @@ jobs:
           C:\OncoMOSAIC\oncomosaic-cli.exe check
           if ($LASTEXITCODE -ne 0) { exit 1 }
           C:\OncoMOSAIC\oncomosaic-cli.exe example --dir "$PWD\ex"
-          $rows = Get-Content ex\samplesheet.csv; ($rows[0], ($rows | Select-String METH)) | ForEach-Object { "$_" } | Set-Content -Encoding ascii ex\meth.csv
+          $rows = @(Get-Content ex\samplesheet.csv); (@($rows[0]) + @($rows | Where-Object { $_ -match 'METH' })) | Set-Content -Encoding ascii ex\meth.csv
           C:\OncoMOSAIC\oncomosaic-cli.exe run ex\meth.csv -o mres --threads 2
           if (-not (Test-Path mres\methylation\METH450K\beta_values.tsv)) { exit 1 }
           C:\OncoMOSAIC\OncoMOSAIC.exe --selftest | Out-Host
