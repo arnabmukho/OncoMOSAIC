@@ -38,6 +38,10 @@ BiocManager::install(c('minfi','IlluminaHumanMethylation450kmanifest','IlluminaH
   'IlluminaHumanMethylationEPICmanifest','IlluminaHumanMethylationEPICanno.ilm10b4.hg19',
   'IlluminaHumanMethylationEPICv2manifest','IlluminaHumanMethylationEPICv2anno.20a1.hg38'),
   ask=FALSE, update=FALSE, lib=lib, type='$TYPE')
+# preprocessCore's pthread code fails (pthread_create EINVAL) on recent glibc; single-threaded is
+# the upstream-recommended build and also keeps Funnorm/quantile output identical everywhere.
+if (.Platform[['OS.type']] == 'unix') BiocManager::install('preprocessCore', ask=FALSE, update=FALSE, force=TRUE,
+  lib=lib, type='source', configure.args='--disable-threading')
 suppressPackageStartupMessages(library(minfi)); cat('minfi', as.character(packageVersion('minfi')), '\n')
 "
 # Copy into the bundle and make it relocatable (launcher computes R_HOME from its own location)
