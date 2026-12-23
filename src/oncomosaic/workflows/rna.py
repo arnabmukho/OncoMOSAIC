@@ -183,3 +183,25 @@ def merge_matrices(files: list[Path], outdir: Path) -> None:
             for g in genes:
                 first = idx[samples[0]][g]
                 w.writerow([g, first["gene_name"], *(idx[s][g][col] for s in samples)])
+
+
+def add_deg(r: Runner, samples: list, cfg: dict, counts: Path, d: Path) -> None:
+    """DESeq2 / edgeR / limma-voom between samplesheet groups (condition column, else tumor vs normal)."""
+    from importlib import resources
+    from ..tools import rscript
+    g = cfg["rna"]["deg"]
+    design = d / "design.tsv"
+
+    def write_design():
+        d.mkdir(parents=True, exist_ok=True)
+        with design.open("w", newline="") as fh:
+            w = csv.writer(fh, delimiter="\t", lineterminator="\n")
+            w.writerow(["sample", "group"])
+            for s in samples:
+                w.writerow([s.sample, s.group])
+
+    script = Path(str(resources.files("oncomosaic.rscripts").joinpath("deg.R")))
+    r.add(Task("deg", [d / "SUMMARY.txt"], inputs=[counts], cmds=[
+        write_design,
+        [*rscript(script), counts, design, d, ",".join(g["methods"]), g["reference_group"], g["fdr"],
+         g["min_abs_log2fc"], g["min_count"], g["top_heatmap"], g["no_replicate_bcv"], cfg["seed"]]]))

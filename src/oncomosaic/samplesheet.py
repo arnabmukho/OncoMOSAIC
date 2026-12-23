@@ -33,6 +33,11 @@ class Sample:
     fastq_1: Path | None = None
     fastq_2: Path | None = None
     idat_prefix: Path | None = None
+    condition: str = ""          # optional DEG group; defaults to type (tumor / normal)
+
+    @property
+    def group(self) -> str:
+        return self.condition or self.type
 
     @property
     def paired_end(self) -> bool:
@@ -87,6 +92,7 @@ def load(path: str | Path, check_files: bool = True) -> Samplesheet:
             fastq_1=_path(r.get("fastq_1", ""), base),
             fastq_2=_path(r.get("fastq_2", ""), base),
             idat_prefix=_path(r.get("idat_prefix", ""), base),
+            condition=r.get("condition", ""),
         )
         if not s.sample or any(c in s.sample for c in " /\\:"):
             errors.append(f"line {i}: invalid sample name '{s.sample}'")

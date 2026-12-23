@@ -42,6 +42,15 @@ rna:
   feature_type: exon
   min_mapq: 10
   outputs: [counts, tpm, fpkm]
+  deg:
+    enabled: true
+    methods: [deseq2, edger, limma]  # any of deseq2 | edger | limma (voom)
+    reference_group: normal        # baseline level; samplesheet 'condition' column overrides type
+    fdr: 0.05
+    min_abs_log2fc: 1.0
+    min_count: 10                  # filterByExpr-style: keep genes with >= min_count in the smallest group
+    top_heatmap: 50
+    no_replicate_bcv: 0.4          # edgeR exactTest dispersion when a group has one sample (no DESeq2/limma)
 
 methylation:
   normalization: noob            # noob | funnorm | quantile | swan

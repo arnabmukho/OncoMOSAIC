@@ -26,3 +26,9 @@ echo R_SMOKE_OK
 RF "$(P "$ROOT/src/oncomosaic/rscripts/methylation.R")" \
   "$(P "$W/sheet.tsv")" "$(P "$W/out_fn")" funnorm 0.01 0.1 true false 42 "$(P "$T/share/infinium")" "$(P "$T/../methanno/library")"
 grep -E "normalisation|probes_kept" "$W/out_fn/summary.txt"
+# Differential expression on simulated counts: DESeq2, edgeR, limma-voom with plots
+RE "set.seed(1); n<-2000; mu<-rgamma(n,2,0.02); fc<-c(rep(4,40),rep(0.25,40),rep(1,n-80)); m<-sapply(1:6,function(j) rnbinom(n,mu=mu*(if(j>3) fc else 1),size=10)); colnames(m)<-paste0('S',1:6); write.table(data.frame(gene_id=paste0('G',1:n),gene_name=paste0('g',1:n),m),'$(P "$W/counts.tsv")',sep='\t',quote=FALSE,row.names=FALSE); write.table(data.frame(sample=paste0('S',1:6),group=rep(c('normal','tumor'),each=3)),'$(P "$W/design.tsv")',sep='\t',quote=FALSE,row.names=FALSE)"
+RF "$(P "$ROOT/src/oncomosaic/rscripts/deg.R")" "$(P "$W/counts.tsv")" "$(P "$W/design.tsv")" "$(P "$W/deg")" deseq2,edger,limma normal 0.05 1 10 50 0.4 42
+for f in DESeq2_results.tsv edgeR_results.tsv limma_voom_results.tsv DESeq2_volcano.png top_DEG_heatmap.png PCA.png method_overlap.tsv; do test -s "$W/deg/$f" || { echo "missing $f"; exit 1; }; done
+RE "suppressMessages(library(maftools)); cat('maftools', as.character(packageVersion('maftools')), '\n')"
+echo DEG_SMOKE_OK

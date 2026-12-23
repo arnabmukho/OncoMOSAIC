@@ -32,6 +32,10 @@ def build(sheet: Samplesheet, cfg: dict, ref: Reference, out: Path, dry_run: boo
         r.add(Task("rna_matrices", [mdir / "raw_counts.tsv"], inputs=counts,
                    cmds=[lambda: mdir.mkdir(parents=True, exist_ok=True),
                          lambda: rna.merge_matrices(counts, mdir)]))
+        deg = cfg["rna"].get("deg", {})
+        rnas = sheet.by_assay("RNA")
+        if deg.get("enabled") and len({s.group for s in rnas}) >= 2:
+            rna.add_deg(r, rnas, cfg, mdir / "raw_counts.tsv", out / "rna" / "deg")
 
     meth = sheet.by_assay(*METH_ASSAYS)
     if meth:
