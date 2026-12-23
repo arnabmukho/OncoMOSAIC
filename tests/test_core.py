@@ -138,3 +138,15 @@ def test_bcsq_order_is_deterministic():
          "synonymous|KREMEN1|ENST00000863397.2|protein_coding|+|455R|z"]
     s1 = sorted(a, key=_csq_key); s2 = sorted(reversed(a), key=_csq_key)
     assert s1 == s2 and s1[0].startswith("missense") and "863397" in s1[1]
+
+
+def test_wsl_path_mapping():
+    from oncomosaic import wsl
+    assert wsl.to_linux("C:\\Users\\a\\x.bam") == "/mnt/c/Users/a/x.bam"
+    assert wsl.wrap(["STAR", "E:\\d\\r1.fq"])[-1] == "/mnt/e/d/r1.fq"
+
+
+def test_deg_groups_from_condition_or_type():
+    from oncomosaic.samplesheet import Sample
+    assert Sample("T", "P", "tumor", "RNA").group == "tumor"
+    assert Sample("T", "P", "tumor", "RNA", condition="treated").group == "treated"

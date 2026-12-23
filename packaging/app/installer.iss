@@ -24,9 +24,34 @@ Name: "{autodesktop}\OncoMOSAIC"; Filename: "{app}\OncoMOSAIC.exe"; Tasks: deskt
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"
 Name: addpath; Description: "Add oncomosaic-cli to PATH"
+Name: wsl; Description: "Enable WSL2 for the Linux-only tools (Strelka2, DeepVariant, STAR). Needs administrator rights and may ask for a restart."; Check: not WslReady
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addpath; Check: NeedsAddPath(ExpandConstant('{app}'))
 [Code]
+function WslReady(): boolean;
+var Code: integer;
+begin
+  { wsl --status succeeds only when the WSL2 platform is installed and enabled }
+  Result := Exec(ExpandConstant('{sys}\wsl.exe'), '--status', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure EnableWsl();
+var Code: integer;
+begin
+  { platform only; OncoMOSAIC imports its own small read-only Linux image on first use }
+  if not ShellExec('runas', ExpandConstant('{sys}\wsl.exe'), '--install --no-distribution', '', SW_SHOW,
+                   ewWaitUntilTerminated, Code) then
+    MsgBox('WSL2 could not be enabled automatically. The core pipeline works without it; ' +
+           'Linux-only tools stay unavailable until WSL2 is installed.', mbInformation, MB_OK)
+  else if Code = 3010 then
+    MsgBox('WSL2 was enabled. Please restart Windows before using Strelka2, DeepVariant or STAR.', mbInformation, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('wsl') then EnableWsl();
+end;
+
 function NeedsAddPath(P: string): boolean;
 var OrigPath: string;
 begin

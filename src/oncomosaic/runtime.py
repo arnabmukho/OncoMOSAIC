@@ -53,7 +53,7 @@ def needed(assays: set[str], has_fastq: bool) -> list[str]:
     out = []
     if has_fastq:
         out.append("java")
-    if any(a.startswith("METH") for a in assays):
+    if any(a.startswith("METH") for a in assays) or "RNA" in assays:   # minfi; DESeq2/edgeR/limma
         out.append("rmeth")
     return out
 
@@ -71,6 +71,15 @@ def ensure(packs: list[str], progress=None) -> None:
     for p in todo:
         log.info("first use: downloading analysis engine '%s' (one time)", pack_name(p))
         store.install([pack_name(p)], progress)
+
+
+def ensure_named(name: str, progress=None) -> Path:
+    """Install a platform-fixed pack (e.g. 'wsl-linux-x64') once and return its folder."""
+    d = root() / name
+    if not d.exists() or not any(d.iterdir()):
+        log.info("first use: downloading '%s' (one time)", name)
+        _Store().install([name], progress)
+    return d
 
 
 class _Store:
