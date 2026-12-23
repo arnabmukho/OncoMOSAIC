@@ -235,7 +235,7 @@ class Station(Node):
         return self.pos()
 
     def boundingRect(self):
-        return QRectF(-70, -48, 140, 96).united(QRectF(10, -34, 52, 24))
+        return QRectF(-70, -48, 140, 96)
 
     def set_state(self, st):
         self.state = st
@@ -267,7 +267,8 @@ class Station(Node):
         elif self.state == RUNNING:
             p.setPen(Qt.NoPen); p.setBrush(C("white")); p.drawEllipse(QPointF(0, 0), 3.5, 3.5)
         if self.state == RUNNING and getattr(self, "pct", None) is not None:
-            chip = QRectF(14, -30, 44, 18)
+            # on the side opposite the label, centred, so it never covers the step name
+            chip = QRectF(-22, R + 8, 44, 18) if self.where == "above" else QRectF(-22, -R - 26, 44, 18)
             p.setPen(Qt.NoPen); p.setBrush(ST_COL[RUNNING]); p.drawRoundedRect(chip, 9, 9)
             fc = QFont("Segoe UI"); fc.setPointSizeF(8); fc.setBold(True); p.setFont(fc)
             p.setPen(C("#14213d")); p.drawText(chip, Qt.AlignCenter, f"{int(self.pct)}%")

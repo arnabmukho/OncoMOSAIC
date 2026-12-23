@@ -320,11 +320,12 @@ class GlowCard(QFrame):
         body = QLinearGradient(r.topLeft(), r.bottomLeft())
         body.setColorAt(0, tint(c.name(), 0.93)); body.setColorAt(0.35, C("#fffdf8")); body.setColorAt(1, C("#fffdf8"))
         p.setPen(Qt.NoPen); p.setBrush(body); p.drawRoundedRect(r, 16, 16)
-        # rotating illuminated border
-        ang = (self.offset + _CLOCK["t"] * 14) % 360
-        cg = QConicalGradient(r.center(), -ang)
-        base = tint(c.name(), 0.55)
-        bright = C(c); bright.setAlpha(255)
-        cg.setColorAt(0.0, bright); cg.setColorAt(0.08, base); cg.setColorAt(0.5, tint(c.name(), 0.7))
-        cg.setColorAt(0.92, base); cg.setColorAt(1.0, bright)
-        p.setPen(QPen(cg, 2.2)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
+        # resting border
+        p.setPen(QPen(tint(c.name(), 0.6), 1.6)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, 16, 16)
+        # travelling light: a comet of the layer colour circling the card (fades in its wake)
+        ang = (self.offset + _CLOCK["t"] * 24) % 360
+        for width, peak in ((9, 70), (2.8, 255)):
+            cg = QConicalGradient(r.center(), -ang)
+            for stop, a in ((0.0, peak), (0.06, int(peak * 0.75)), (0.22, 0), (0.94, 0), (1.0, peak)):
+                k = C(c); k.setAlpha(a); cg.setColorAt(stop, k)
+            p.setPen(QPen(cg, width, Qt.SolidLine, Qt.RoundCap)); p.drawRoundedRect(r, 16, 16)
