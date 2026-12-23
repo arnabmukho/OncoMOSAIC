@@ -150,3 +150,23 @@ def test_deg_groups_from_condition_or_type():
     from oncomosaic.samplesheet import Sample
     assert Sample("T", "P", "tumor", "RNA").group == "tumor"
     assert Sample("T", "P", "tumor", "RNA", condition="treated").group == "treated"
+
+
+def test_cli_flags_and_set():
+    import argparse
+    from oncomosaic import cli
+    from oncomosaic.config import load_config
+    p = argparse.ArgumentParser(); cli._run_args(p)
+    a = p.parse_args(["s.csv", "--min-vaf", "0.02", "--somatic-callers", "mutect2", "--no-bqsr",
+                      "--deg-methods", "deseq2", "--set", "rna.deg.top_heatmap=100"])
+    cfg = load_config(); cli.apply_flags(cfg, a)
+    assert cfg["dna"]["somatic"]["min_vaf"] == 0.02 and cfg["dna"]["somatic"]["callers"] == ["mutect2"]
+    assert cfg["dna"]["bqsr"] is False and cfg["rna"]["deg"]["methods"] == ["deseq2"]
+    assert cfg["rna"]["deg"]["top_heatmap"] == 100
+
+
+def test_submit_forwards_run_args():
+    from oncomosaic import cli
+    f = cli._forward(["submit", "x.csv", "--scheduler", "slurm", "--partition", "p", "--threads", "8",
+                      "--min-vaf", "0.02", "--print"])
+    assert f == ["x.csv", "--min-vaf", "0.02"]

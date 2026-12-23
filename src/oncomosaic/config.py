@@ -40,3 +40,26 @@ def load_config(user_file: str | Path | None = None, overrides: dict | None = No
 def free_space_gb(path: Path) -> float:
     path.mkdir(parents=True, exist_ok=True)
     return psutil.disk_usage(str(path)).free / 2**30
+
+
+def data_home() -> Path:
+    """Where reference packs and engines live. On HPC point ONCOMOSAIC_HOME at a shared project
+    folder so a whole lab uses one read-only copy (install once with 'oncomosaic setup --all')."""
+    if os.environ.get("ONCOMOSAIC_HOME"):
+        return Path(os.environ["ONCOMOSAIC_HOME"])
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+    return base / "OncoMOSAIC"
+
+
+def set_path(cfg: dict, dotted: str, value: str) -> None:
+    """--set dna.somatic.min_vaf=0.02 ; values are parsed as YAML (numbers, booleans, lists)."""
+    import yaml
+    keys = dotted.split(".")
+    node = cfg
+    for k in keys[:-1]:
+        if k not in node or not isinstance(node[k], dict):
+            raise KeyError(f"unknown option '{dotted}' (see 'oncomosaic options')")
+        node = node[k]
+    if keys[-1] not in node:
+        raise KeyError(f"unknown option '{dotted}' (see 'oncomosaic options')")
+    node[keys[-1]] = yaml.safe_load(value)

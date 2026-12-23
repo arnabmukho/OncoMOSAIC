@@ -131,6 +131,12 @@ jobs:
           "$A" --selftest
           mkdir -p t && cd t && printf 'sample,patient,type,assay,fastq_1,fastq_2,idat_prefix\nT,P,tumor,WES,t1.fq.gz,t2.fq.gz,\nN,P,normal,WES,n1.fq.gz,n2.fq.gz,\nR,P,tumor,RNA,r1.fq.gz,,\n' > s.csv
           "$A" cli run s.csv --dry-run -o out --threads 2 --memory 4 | tail -2
+      - name: command-line tarball installs without root (HPC)
+        run: |
+          mkdir -p cli && tar -xzf pkg/oncomosaic-*-linux-x64-cli.tar.gz -C cli --strip-components=1
+          cli/oncomosaic-cli --version && cli/oncomosaic-cli examples | head -3 && cli/oncomosaic-cli options | head -3
+          cli/oncomosaic-cli submit t/s.csv -o sub --scheduler slurm --threads 4 --memory 8 --print | grep -q '^#SBATCH --cpus-per-task=4'
+          cli/oncomosaic-cli run t/s.csv --dry-run -o out2 --threads 2 --memory 4 --mode somatic --min-vaf 0.02 --set rna.deg.fdr=0.1 | tail -1
       - name: .deb installs and runs (Debian family)
         if: contains(matrix.image, 'ubuntu') || contains(matrix.image, 'debian') || contains(matrix.image, 'mint')
         run: |

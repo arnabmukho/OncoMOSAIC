@@ -20,8 +20,8 @@ CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y", "M"]]
 def default_dir() -> Path:
     if os.environ.get("ONCOMOSAIC_REF"):
         return Path(os.environ["ONCOMOSAIC_REF"])
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    return base / "OncoMOSAIC" / "reference"
+    from .config import data_home
+    return data_home() / "reference"
 
 
 class Reference:

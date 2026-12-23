@@ -32,8 +32,8 @@ def tag() -> str:
 def root() -> Path:
     if os.environ.get("ONCOMOSAIC_RUNTIME"):
         return Path(os.environ["ONCOMOSAIC_RUNTIME"])
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    return base / "OncoMOSAIC" / "runtime" / tag()
+    from .config import data_home
+    return data_home() / "runtime" / tag()
 
 
 def pack_name(p: str) -> str:

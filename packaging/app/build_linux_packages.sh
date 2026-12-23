@@ -40,4 +40,11 @@ Description: Unified multi-omics cancer analysis
  from raw data to germline/somatic variants, raw counts/TPM and beta values.
 CTL
 dpkg-deb --root-owner-group -Zxz --build "$DB" "release/oncomosaic_${VER}_amd64.deb"
+# ---- command-line tarball for servers / HPC (no root, no desktop libraries needed) ----
+CT=$ROOT/build/cli/oncomosaic-$VER; rm -rf "$ROOT/build/cli"; mkdir -p "$CT"
+cp -a "$APP"/. "$CT/"; rm -f "$CT/OncoMOSAIC"
+find "$CT/_internal" -maxdepth 1 -name 'PySide6' -prune -exec rm -rf {} + 2>/dev/null || true
+find "$CT/_internal" -maxdepth 1 \( -name 'libQt6*' -o -name 'shiboken6' \) -exec rm -rf {} + 2>/dev/null || true
+tar -C "$ROOT/build/cli" -czf "release/oncomosaic-$VER-linux-x64-cli.tar.gz" "oncomosaic-$VER"
+cp packaging/hpc/install.sh release/install.sh
 ls -la release

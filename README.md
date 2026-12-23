@@ -86,6 +86,29 @@ oncomosaic reference --packs core,bwa         # pre-install reference packs
 On Linux the AppImage runs the CLI with `./OncoMOSAIC-*.AppImage cli run ...`. On Windows the CLI is `oncomosaic-cli.exe`.
 All parameters are in [`defaults.yaml`](src/oncomosaic/data/defaults.yaml) and can be overridden with `-c my.yaml`.
 
+## Command line and HPC clusters
+
+Install on any Linux server without root (no desktop libraries needed):
+
+```bash
+curl -fsSL https://github.com/arnabmukho/OncoMOSAIC/releases/latest/download/install.sh | bash
+# shared lab copy of the reference and engines:
+#   bash install.sh --data /project/shared/oncomosaic && oncomosaic setup --all
+```
+
+```bash
+oncomosaic examples          # example commands for every analysis
+oncomosaic options           # every option with its default (change with --set key=value or -c file.yaml)
+oncomosaic run samples.csv -o results --mode somatic,germline --bed kit.bed --threads 32 --memory 64
+oncomosaic run rna.csv -o results --deg-methods deseq2,edger,limma --fdr 0.05 --lfc 1
+oncomosaic run meth.csv -o results --normalization funnorm
+oncomosaic submit samples.csv -o results --scheduler slurm --partition compute --time 24:00:00 --threads 32 --memory 64
+```
+
+`submit` writes a SLURM, PBS or SGE job script into the results folder and submits it (`--print` only
+writes it). Re-running the same command resumes; finished steps are skipped. `--tmp /scratch/...` puts
+temporary files on node-local disk. The desktop installers include the same `oncomosaic` command.
+
 ## Methods
 
 | Step | Tools (pinned versions, identical on all platforms) |
