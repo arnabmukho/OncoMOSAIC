@@ -1,5 +1,15 @@
 # Differential expression: DESeq2, edgeR (QL / exact), limma-voom; plots and tables.
 # args: counts.tsv design.tsv outdir methods(csv) reference fdr min_abs_lfc min_count top_n bcv seed
+# Identical output on every OS: round doubles to 10 significant digits (removes
+# last-bit libm noise) and always write "\n" line endings (Windows text mode adds CR).
+wtab <- function(x, file, ...) {
+  x <- as.data.frame(x, check.names = FALSE)
+  for (j in seq_along(x)) if (is.double(x[[j]])) x[[j]] <- signif(x[[j]], 10)
+  con <- file(file, "wb"); on.exit(close(con))
+  write.table(x, con, sep = "\t", quote = FALSE, row.names = FALSE, eol = "\n")
+}
+wlines <- function(txt, file) { con <- file(file, "wb"); on.exit(close(con)); writeLines(txt, con, sep = "\n") }
+
 a <- commandArgs(trailingOnly = TRUE)
 counts_f <- a[1]; design_f <- a[2]; out <- a[3]
 methods <- strsplit(a[4], ",")[[1]]; ref <- a[5]
@@ -14,7 +24,7 @@ des <- des[des$sample %in% colnames(raw), , drop = FALSE]
 cnt <- as.matrix(raw[, des$sample, drop = FALSE]); storage.mode(cnt) <- "integer"
 rownames(cnt) <- raw$gene_id; gname <- setNames(raw$gene_name, raw$gene_id)
 grp <- factor(des$group)
-if (nlevels(grp) < 2) { writeLines("DEG skipped: needs two groups", file.path(out, "SUMMARY.txt")); quit(save = "no") }
+if (nlevels(grp) < 2) { wlines("DEG skipped: needs two groups", file.path(out, "SUMMARY.txt")); quit(save = "no") }
 if (ref %in% levels(grp)) grp <- relevel(grp, ref)
 lv <- levels(grp); contrast <- paste(lv[2], "vs", lv[1])
 reps <- min(table(grp))
@@ -30,7 +40,7 @@ png2 <- function(f, w = 1800, h = 1500) png(file.path(out, f), width = w, height
 dge <- calcNormFactors(DGEList(cnt, group = grp))
 alc <- setNames(aveLogCPM(dge), rownames(dge))
 lcpm <- cpm(dge, log = TRUE, prior.count = 2)
-write.table(data.frame(gene_id = rownames(lcpm), gene_name = gname[rownames(lcpm)], lcpm, check.names = FALSE),
+wtab(data.frame(gene_id = rownames(lcpm), gene_name = gname[rownames(lcpm)], lcpm, check.names = FALSE),
             file.path(out, "logCPM_normalised.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
 gcol <- setNames(c("#3a86c8", "#e4572e", "#2a9d8f", "#8f63e8", "#e0a526")[seq_along(lv)], lv)
 if (ncol(lcpm) >= 3) {
@@ -68,11 +78,12 @@ volcano <- function(tab, name) {
   sig
 }
 save_tab <- function(tab, name) {
-  tab <- tab[order(tab$pvalue), ]
-  write.table(tab, file.path(out, paste0(name, "_results.tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
+  for (j in c("log2FC", "log2CPM", "pvalue", "padj")) if (j %in% names(tab)) tab[[j]] <- signif(tab[[j]], 10)
+  tab <- tab[order(tab$pvalue, tab$gene_id), ]
+  wtab(tab, file.path(out, paste0(name, "_results.tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
   s <- volcano(tab, name)
   sel <- tab[!is.na(tab$padj) & tab$padj < fdr & abs(tab$log2FC) >= lfc, ]
-  write.table(sel, file.path(out, paste0(name, "_significant.tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
+  wtab(sel, file.path(out, paste0(name, "_significant.tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
   summ <<- c(summ, sprintf("%s: %d significant (FDR < %g, |log2FC| >= %g): %d up, %d down",
                            name, nrow(sel), fdr, lfc, sum(sel$log2FC > 0), sum(sel$log2FC < 0)))
   sel$gene_id
@@ -92,7 +103,7 @@ if (reps < 2) {
     dds <- DESeq(DESeqDataSetFromMatrix(cnt, data.frame(grp = grp), ~grp), quiet = TRUE)
     r <- results(dds, contrast = c("grp", lv[2], lv[1]))
     sets$DESeq2 <- save_tab(mk(rownames(r), r$log2FoldChange, r$pvalue, r$padj), "DESeq2")
-    write.table(data.frame(gene_id = rownames(dds), counts(dds, normalized = TRUE), check.names = FALSE),
+    wtab(data.frame(gene_id = rownames(dds), counts(dds, normalized = TRUE), check.names = FALSE),
                 file.path(out, "DESeq2_normalised_counts.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
   }
   if ("edger" %in% methods) {
@@ -122,7 +133,7 @@ if (!is.null(first)) {
 if (length(sets) > 1) {
   all <- sort(unique(unlist(sets)))
   ov <- data.frame(gene_id = all, gene_name = gname[all], sapply(sets, function(s) all %in% s), check.names = FALSE)
-  write.table(ov, file.path(out, "method_overlap.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+  wtab(ov, file.path(out, "method_overlap.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
   summ <- c(summ, sprintf("significant in all methods: %d", sum(rowSums(ov[, -(1:2), drop = FALSE]) == length(sets))))
 }
-writeLines(summ, file.path(out, "SUMMARY.txt")); cat(summ, sep = "\n")
+wlines(summ, file.path(out, "SUMMARY.txt")); cat(summ, sep = "\n")
