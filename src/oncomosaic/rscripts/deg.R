@@ -28,6 +28,7 @@ png2 <- function(f, w = 1800, h = 1500) png(file.path(out, f), width = w, height
 
 # ---- sample-level QC plots (shared) ----
 dge <- calcNormFactors(DGEList(cnt, group = grp))
+alc <- setNames(aveLogCPM(dge), rownames(dge))
 lcpm <- cpm(dge, log = TRUE, prior.count = 2)
 write.table(data.frame(gene_id = rownames(lcpm), gene_name = gname[rownames(lcpm)], lcpm, check.names = FALSE),
             file.path(out, "logCPM_normalised.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
@@ -77,7 +78,7 @@ save_tab <- function(tab, name) {
   sel$gene_id
 }
 mk <- function(ids, lfcv, p, padj) data.frame(gene_id = ids, gene_name = gname[ids], log2FC = lfcv,
-  log2CPM = aveLogCPM(dge)[ids], pvalue = p, padj = padj, stringsAsFactors = FALSE)
+  log2CPM = unname(alc[ids]), pvalue = p, padj = padj, stringsAsFactors = FALSE)
 
 sets <- list()
 if (reps < 2) {

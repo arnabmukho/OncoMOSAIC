@@ -87,7 +87,7 @@ def germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> N
     add_annotation(r, filt, cfg, ref, out)
 
 
-def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Reference, out: Path) -> None:
+def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Reference, out: Path) -> Path | None:
     pid = f"{t.sample}_vs_{n.sample}" if n else f"{t.sample}_tumor_only"
     d = out / "variants" / "somatic" / pid
     sc = cfg["dna"]["somatic"]
@@ -137,12 +137,25 @@ def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Refe
         produced.append(final)
     for v in produced:
         add_annotation(r, v, cfg, ref, out)
+    primary = produced[0] if produced else None
     if len(produced) >= 2:
         cons = d / f"{pid}.consensus.vcf.gz"
         r.add(Task(f"consensus_{pid}", [cons], inputs=produced, cmds=[
             [find("bcftools"), "isec", "-n+2", "-w1", "-Oz", "-o", cons, *produced],
             [find("bcftools"), "index", "-t", cons]]))
         add_annotation(r, cons, cfg, ref, out)
+        primary = cons
+    if primary is None or not cfg.get("annotation", {}).get("enabled", True):
+        return None
+    # MAF from the primary call set (consensus when two or more callers ran)
+    from .. import maf as mafmod
+    ann = primary.with_name(primary.name.replace(".vcf.gz", ".annotated.vcf.gz"))
+    tsv = primary.with_name(primary.name.replace(".vcf.gz", ".annotated.tsv"))
+    out_maf = d / f"{pid}.maf"
+    caller = "consensus" if primary.name.endswith(".consensus.vcf.gz") else primary.name[len(pid) + 1:].split(".")[0]
+    r.add(Task(f"maf_{pid}", [out_maf], inputs=[tsv], cmds=[
+        lambda: mafmod.vcf_to_maf(ann, out_maf, t.sample, n.sample if n else None, caller)]))
+    return out_maf
 
 
 

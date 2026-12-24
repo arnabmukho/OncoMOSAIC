@@ -170,3 +170,18 @@ def test_submit_forwards_run_args():
     f = cli._forward(["submit", "x.csv", "--scheduler", "slurm", "--partition", "p", "--threads", "8",
                       "--min-vaf", "0.02", "--print"])
     assert f == ["x.csv", "--min-vaf", "0.02"]
+
+
+def test_maf_conversion(tmp_path):
+    import gzip
+    from oncomosaic import maf
+    v = tmp_path / "t.vcf.gz"
+    with gzip.open(v, "wt") as f:
+        f.write("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tN\tT\n")
+        f.write("chr7\t140753336\t.\tA\tT\t.\tPASS\tBCSQ=missense|BRAF|ENST1|protein_coding|-|600V>600E|x\tGT:AD:DP\t0/0:30,0:30\t0/1:20,18:38\n")
+        f.write("chr17\t7675088\t.\tCT\tC\t.\tPASS\tBCSQ=frameshift|TP53|ENST2|protein_coding|-|175R>175|x\tGT:AD:DP\t0/0:25,0:25\t0/1:10,12:22\n")
+        f.write("chr1\t100\t.\tG\tA\t.\tweak\t.\tGT:AD\t0/0:1,0\t0/1:1,1\n")
+    assert maf.vcf_to_maf(v, tmp_path / "t.maf", "T", "N") == 2
+    rows = [l.split("\t") for l in open(tmp_path / "t.maf") if not l.startswith(("#", "Hugo"))]
+    assert rows[0][8] == "Missense_Mutation" and rows[0][18] == "p.V600E" and rows[0][24] == "18"
+    assert rows[1][8] == "Frame_Shift_Del" and rows[1][5] == "7675089" and rows[1][12] == "-" and rows[1][18] == "p.R175fs"

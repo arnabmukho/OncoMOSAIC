@@ -30,6 +30,9 @@ dna:
     min_depth_normal: 8
     tumor_only_allowed: true
 
+mutations:
+  oncoplot_top: 20               # genes shown in the oncoplot (cohort somatic MAF, maftools)
+
 annotation:
   enabled: true
   online: false               # MyVariant.info enrichment (rsID, CADD, COSMIC) for final variants

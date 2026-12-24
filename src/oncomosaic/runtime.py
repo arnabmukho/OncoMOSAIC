@@ -53,7 +53,8 @@ def needed(assays: set[str], has_fastq: bool) -> list[str]:
     out = []
     if has_fastq:
         out.append("java")
-    if any(a.startswith("METH") for a in assays) or "RNA" in assays:   # minfi; DESeq2/edgeR/limma
+    if any(a.startswith("METH") for a in assays) or assays & {"RNA", "WES", "WGS", "TARGETED"}:
+        # R engine: minfi (arrays), DESeq2/edgeR/limma (RNA), maftools (somatic MAF plots)
         out.append("rmeth")
     return out
 

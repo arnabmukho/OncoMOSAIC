@@ -94,15 +94,21 @@ def sort_bcsq(src: Path, dest: Path) -> None:
         raise subprocess.CalledProcessError(1, "sort_bcsq")
 
 
+def _run(cmd):
+    r = subprocess.run(list(map(str, cmd)), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} {cmd[1]} failed:\n{r.stderr[-4000:]}")
+
+
 def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
     bcf = find("bcftools")
     gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
     tmp1 = out_vcf.with_suffix(".csq.vcf.gz")
-    subprocess.run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
-                    "-Oz", "-o", str(tmp0 := out_vcf.with_suffix(".csq0.vcf.gz")), str(vcf)], check=True)
+    _run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
+                    "-Oz", "-o", str(tmp0 := out_vcf.with_suffix(".csq0.vcf.gz")), str(vcf)])
     sort_bcsq(tmp0, tmp1)
     tmp0.unlink(missing_ok=True)
-    subprocess.run([bcf, "index", "-t", "-f", str(tmp1)], check=True)
+    _run([bcf, "index", "-t", "-f", str(tmp1)])
     cur = tmp1
     for key, cols in (("clinvar", "INFO/CLNSIG,INFO/CLNDN,INFO/CLNREVSTAT"),
                       ("gnomad", "INFO/gnomAD_AF:=INFO/AF")):
@@ -115,8 +121,8 @@ def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
         cmd = [bcf, "annotate", "-a", str(src), "-c", cols, "-Oz", "-o", str(nxt), str(cur)]
         if key == "gnomad":
             cmd[2:2] = ["-h", str(hdr)]
-        subprocess.run(cmd, check=True)
-        subprocess.run([bcf, "index", "-t", "-f", str(nxt)], check=True)
+        _run(cmd)
+        _run([bcf, "index", "-t", "-f", str(nxt)])
         if cur != tmp1:
             cur.unlink(); Path(str(cur) + ".tbi").unlink(missing_ok=True)
         cur = nxt
