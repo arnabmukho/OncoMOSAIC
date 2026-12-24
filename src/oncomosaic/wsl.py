@@ -47,8 +47,8 @@ def ensure(data_dir: Path) -> None:
                            "'Enable WSL2', or run 'wsl --install --no-distribution' as administrator.")
     if distro_ready():
         return
-    from . import runtime
-    image = next(runtime.ensure_named("wsl-linux-x64").glob("*.tar*"))
+    from . import extras
+    image = next(extras.install("wsl-linux-x64").glob("*.tar*"))
     target = data_dir / "wsl"
     target.mkdir(parents=True, exist_ok=True)
     r = _wsl("--import", DISTRO, str(target), str(image), "--version", "2")

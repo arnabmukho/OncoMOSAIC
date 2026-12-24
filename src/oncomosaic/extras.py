@@ -17,6 +17,7 @@ DV_IMAGE = "google/deepvariant:1.6.1"
 TOOLS_FOR = {"star": "STAR", "strelka2": "configureStrelkaSomaticWorkflow.py", "deepvariant": "run_deepvariant",
              "vep": "vep"}
 WSL_ROOT = "/opt/extras"
+TAG = "extras-1"          # built and published once by .github/workflows/extras.yml (version-independent)
 
 
 def wanted(cfg: dict, assays: set) -> bool:
@@ -56,7 +57,18 @@ def deepvariant_cmd(mounts: list, *args) -> list:
 
 
 def root() -> Path:
-    return runtime.root() / "extras-linux-x64"
+    from .config import data_home
+    return data_home() / "runtime" / TAG / "extras-linux-x64"
+
+
+def install(name: str, progress=None) -> Path:
+    """Download a pack published under the extras tag (resumable, checksummed)."""
+    from .config import data_home
+    from .reference import Reference
+    base = data_home() / "runtime" / TAG
+    cfg = {"reference": {"bundle_release_tag": TAG, "packs": {}, "known_sites": {}}}
+    Reference(cfg, base).install([name], progress)      # no-op when already installed
+    return base / name
 
 
 def ensure(progress=None) -> None:
@@ -64,7 +76,7 @@ def ensure(progress=None) -> None:
         from .config import data_home
         wsl.ensure(data_home())
         return
-    d = runtime.ensure_named("extras-linux-x64", progress)
+    d = install("extras-linux-x64", progress)
     stamp = d / ".unpacked"
     if not stamp.exists():                       # conda-pack: fix prefixes once after extraction
         for env in ("main", "strelka"):

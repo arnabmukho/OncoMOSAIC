@@ -25,11 +25,11 @@ def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     if cfg["rna"].get("aligner") == "star":
         from .. import extras
         idx = star_index(r, cfg, ref)
-        # STAR streams unsorted BAM in input order into sort (no SAM on disk). Runs natively on Linux
+        # STAR streams SAM in input order (thread-independent) into sort (no SAM on disk). Runs natively on Linux
         # and inside OncoMOSAIC's WSL2 image on Windows (same binary => same alignments).
         r.add(Task(f"star_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p] + [idx / "SA"], cmds=[
             Pipe([extras.cmd("STAR", "--runThreadN", th, "--genomeDir", idx, "--readFilesIn", t1,
-                             *([t2] if t2 else []), "--outSAMtype", "BAM", "Unsorted", "--outStd", "BAM_Unsorted",
+                             *([t2] if t2 else []), "--outSAMtype", "SAM", "--outStd", "SAM",
                              "--outSAMorder", "PairedKeepInputOrder", "--outSAMattrRGline", f"ID:{s.sample}",
                              f"SM:{s.sample}", "--outSAMunmapped", "None", "--twopassMode", cfg["rna"].get("star_twopass", "Basic"),
                              "--runRNGseed", cfg["seed"], "--outFileNamePrefix", f"{d}/"),

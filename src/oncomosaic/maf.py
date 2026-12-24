@@ -135,7 +135,7 @@ def vcf_to_maf(vcf: Path, maf: Path, tumor: str, normal: str | None, caller: str
                     v = dict(zip(csq_fields, info["CSQ"].split(",")[0].split("|")))
                     cons, gene, tx, bio = v.get("Consequence", ""), v.get("SYMBOL", ""), v.get("Feature", ""), v.get("BIOTYPE", "")
                     hgvsc = v.get("HGVSc", "").split(":")[-1]
-                    hp = v.get("HGVSp", "").split(":")[-1]
+                    hp = v.get("HGVSp", "").split(":")[-1].replace("%3D", "=")
                     aa = ""
                     short = re.sub(r"([A-Z][a-z]{2})", lambda m: {y: x for x, y in _AA3.items()}.get(m.group(1), m.group(1)), hp)
                 else:

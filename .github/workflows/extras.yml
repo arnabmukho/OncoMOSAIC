@@ -1,0 +1,73 @@
+name: extras
+# Linux-only analysis tools, built once and published under the fixed tag 'extras-1':
+#   extras-linux-x64 : relocatable conda-packed environments (STAR, Ensembl VEP) + Illumina Strelka2
+#                      official binaries with a Python 2.7 runtime. Downloaded on first use on Linux.
+#   wsl-linux-x64    : the same tools inside an Ubuntu base image, imported by the app into a private
+#                      WSL2 distribution on Windows. Same binaries => same results on both systems.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: extras-1
+    steps:
+      - uses: actions/checkout@v4
+      - name: free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: micromamba
+        run: |
+          curl -fsSL https://micro.mamba.pm/api/micromamba/linux-64/2.0.5 | tar -xj -C /usr/local bin/micromamba
+          echo "MAMBA_ROOT_PREFIX=$RUNNER_TEMP/mm" >> $GITHUB_ENV
+      - name: environments
+        run: |
+          M="micromamba create -y -q -c conda-forge -c bioconda --strict-channel-priority"
+          $M -p $RUNNER_TEMP/main python=3.11 star=2.7.11b ensembl-vep=113.0 htslib=1.21
+          $M -p $RUNNER_TEMP/py2 python=2.7
+          $M -p $RUNNER_TEMP/cp conda-pack
+      - name: pack and assemble
+        run: |
+          set -e
+          X=$RUNNER_TEMP/extras-linux-x64; mkdir -p $X/main $X/strelka
+          for e in main py2; do $RUNNER_TEMP/cp/bin/conda-pack -p $RUNNER_TEMP/$e -o $RUNNER_TEMP/$e.tar.gz --ignore-missing-files -q; done
+          tar -xzf $RUNNER_TEMP/main.tar.gz -C $X/main
+          tar -xzf $RUNNER_TEMP/py2.tar.gz -C $X/strelka
+          curl -fsSL --retry 5 https://github.com/Illumina/strelka/releases/download/v2.9.10/strelka-2.9.10.centos6_x86_64.tar.bz2 | tar -xj -C $X/strelka
+          mv $X/strelka/strelka-2.9.10.centos6_x86_64 $X/strelka/strelka2
+          for w in configureStrelkaSomaticWorkflow.py configureStrelkaGermlineWorkflow.py; do
+            printf '#!/bin/sh\nH=$(cd "$(dirname "$0")" && pwd)\nexec "$H/python2" "$H/../strelka2/bin/%s" "$@"\n' $w > $X/strelka/bin/$w
+            chmod +x $X/strelka/bin/$w
+          done
+          # trim what is never used at run time
+          for e in main strelka; do rm -rf $X/$e/share/doc $X/$e/share/man $X/$e/share/info $X/$e/include $X/$e/pkgs; find $X/$e -name '*.a' -delete; done
+          du -sh $X $X/*
+      - name: smoke test (relocated, like a user's install)
+        run: |
+          set -e
+          T=$RUNNER_TEMP/elsewhere; cp -a $RUNNER_TEMP/extras-linux-x64 $T
+          (cd $T/main && ./bin/conda-unpack) && (cd $T/strelka && ./bin/conda-unpack)
+          $T/main/bin/STAR --version
+          $T/main/bin/vep --help | head -3
+          $T/strelka/bin/configureStrelkaSomaticWorkflow.py --help | head -3
+          $T/strelka/bin/python --version
+      - name: WSL2 image for Windows
+        run: |
+          set -e
+          R=$RUNNER_TEMP/rootfs; sudo mkdir -p $R
+          curl -fsSL --retry 5 https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz | sudo tar -xz -C $R
+          sudo mkdir -p $R/opt && sudo cp -a $RUNNER_TEMP/extras-linux-x64 $R/opt/extras
+          sudo chroot $R /bin/sh -c 'cd /opt/extras/main && ./bin/conda-unpack && cd /opt/extras/strelka && ./bin/conda-unpack'
+          sudo chroot $R /opt/extras/main/bin/STAR --version
+          printf '[automount]\noptions = "metadata"\n[interop]\nappendWindowsPath = false\n[user]\ndefault = root\n' | sudo tee $R/etc/wsl.conf
+          mkdir -p $RUNNER_TEMP/wsl-linux-x64
+          sudo tar -czf $RUNNER_TEMP/wsl-linux-x64/oncomosaic-wsl.tar.gz -C $R .
+          sudo chown $USER $RUNNER_TEMP/wsl-linux-x64/oncomosaic-wsl.tar.gz; ls -la $RUNNER_TEMP/wsl-linux-x64
+      - name: publish
+        run: |
+          export TITLE="OncoMOSAIC Linux-only tools" NOTES="STAR, Ensembl VEP and Strelka2 for Linux, and the WSL2 image used on Windows. Downloaded automatically when these tools are selected."
+          for p in extras-linux-x64 wsl-linux-x64; do
+            ( cd $RUNNER_TEMP && rm -rf assets manifest-*.json && bash $GITHUB_WORKSPACE/packaging/reference/publish.sh $p $RUNNER_TEMP $TAG )
+          done
