@@ -19,6 +19,7 @@ commands of each step.
 
 <p align="center"><img src="docs/screenshots/samples.png" width="49%" alt="Samples"> <img src="docs/screenshots/analysis.png" width="49%" alt="Analysis options"></p>
 <p align="center"><img src="docs/screenshots/run.png" width="49%" alt="Live pipeline map"> <img src="docs/screenshots/reference.png" width="49%" alt="Reference data"></p>
+<p align="center"><img src="docs/screenshots/results_mutations.png" width="49%" alt="Results: oncoplot"> <img src="docs/screenshots/results_deg.png" width="49%" alt="Results: DEG volcano"></p>
 
 ## Install
 
