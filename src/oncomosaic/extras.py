@@ -82,7 +82,7 @@ def ensure(progress=None) -> None:
         for env in ("main", "strelka"):
             up = d / env / "bin" / "conda-unpack"
             if up.exists():
-                subprocess.run([str(d / env / "bin" / "python"), str(up)], check=True, cwd=d / env)  # hosts may lack `python`
+                subprocess.run([str(d / "main" / "bin" / "python"), str(up)], check=True, cwd=d / env)  # Python 3 from main (strelka env is Python 2)
         stamp.write_text("ok")
 
 

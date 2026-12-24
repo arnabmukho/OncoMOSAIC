@@ -47,7 +47,7 @@ jobs:
         run: |
           set -e
           T=$RUNNER_TEMP/elsewhere; cp -a $RUNNER_TEMP/extras-linux-x64 $T
-          (cd $T/main && ./bin/python ./bin/conda-unpack) && (cd $T/strelka && ./bin/python ./bin/conda-unpack)
+          (cd $T/main && ./bin/python ./bin/conda-unpack) && (cd $T/strelka && ../main/bin/python ./bin/conda-unpack)
           $T/main/bin/STAR --version
           $T/main/bin/vep --help | head -3
           $T/strelka/bin/configureStrelkaSomaticWorkflow.py --help | head -3
@@ -59,7 +59,7 @@ jobs:
           curl -fsSL --retry 5 https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz | sudo tar -xz -C $R
           sudo mkdir -p $R/opt && sudo cp -a $RUNNER_TEMP/extras-linux-x64 $R/opt/extras
           sudo mount --bind /dev $R/dev && sudo mount -t proc proc $R/proc
-          sudo chroot $R /bin/sh -c 'cd /opt/extras/main && ./bin/python ./bin/conda-unpack && cd /opt/extras/strelka && ./bin/python ./bin/conda-unpack'
+          sudo chroot $R /bin/sh -c 'cd /opt/extras/main && ./bin/python ./bin/conda-unpack && cd /opt/extras/strelka && ../main/bin/python ./bin/conda-unpack'
           sudo chroot $R /opt/extras/main/bin/STAR --version
           sudo umount $R/proc $R/dev
           printf '[automount]\noptions = "metadata"\n[interop]\nappendWindowsPath = false\n[user]\ndefault = root\n' | sudo tee $R/etc/wsl.conf
