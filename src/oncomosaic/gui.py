@@ -727,6 +727,8 @@ class Main(QMainWindow):
             self.sheet_path.setText(str(sheet))
         args = ["run", self.sheet_path.text(), "-o", str(out), "-c", str(cfgfile), "--reference", self.refdir.text()]
         self._launch(args + (["--dry-run"] if dry else []))
+        if dry:
+            self.log_btn.setChecked(True)          # the preview is the log: show it
 
     def stop(self):
         if self.proc:
