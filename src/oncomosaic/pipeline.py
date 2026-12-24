@@ -46,6 +46,8 @@ def build(sheet: Samplesheet, cfg: dict, ref: Reference, out: Path, dry_run: boo
     meth = sheet.by_assay(*METH_ASSAYS)
     if meth:
         methylation.add(r, meth, cfg, out, anno_lib=ref.root / "methanno" / "library")
+    from . import report
+    r.add(Task("report", [out / "report.html"], cmds=[lambda: report.build(out, sheet, cfg)]))
     return r
 
 

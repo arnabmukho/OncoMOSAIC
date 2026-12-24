@@ -55,6 +55,14 @@ jobs:
           oncomosaic run samplesheet.csv -o ../results --bed targets_chr22.bed --mode germline,somatic --threads 4
       - if: always()
         run: python tests/integration/evaluate.py results testdata | tee report-${{ runner.os }}.json
+      - name: Linux-only tools (Strelka2 + Ensembl VEP) on the same data
+        if: runner.os == 'Linux'
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref" ONCOMOSAIC_HOME="${RUNNER_TEMP}/home"
+          cd testdata
+          oncomosaic run samplesheet.csv -o ../results_extras --bed targets_chr22.bed --mode somatic --threads 4 \
+            --somatic-callers mutect2,varscan2,strelka2 --annotation-engine vep --no-deg
+          cd .. && python tests/integration/evaluate.py results_extras testdata deg_summary deg_volcano | tee report-extras.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -62,6 +70,10 @@ jobs:
           path: |
             report-*.json
             results/logs
+            results_extras/logs
+            results/mutations
+            results/rna/deg
+            results/**/*.maf
             results/**/*.annotated.tsv
             results/rna/matrices
   compare:
