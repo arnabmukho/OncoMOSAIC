@@ -86,11 +86,21 @@ def ensure(progress=None) -> None:
         stamp.write_text("ok")
 
 
+def _with_env(env: str, argv: list) -> list:
+    """Run with the environment's bin/ first on PATH, so `#!/usr/bin/env perl|python` scripts
+    (VEP, Strelka2's workflow) use the bundled interpreter instead of the host's."""
+    if wsl.is_windows():
+        b = f"{WSL_ROOT}/{env}/bin"
+        return wsl.wrap(["/usr/bin/env", f"PATH={b}:/usr/local/bin:/usr/bin:/bin", *argv])
+    b = str(root() / env / "bin")
+    return ["/usr/bin/env", f"PATH={b}{os.pathsep}{os.environ.get('PATH', '')}", *argv]
+
+
 def cmd(tool: str, *args) -> list:
     env = ENVS[tool]
     if wsl.is_windows():
-        return wsl.wrap([f"{WSL_ROOT}/{env}/bin/{tool}", *args])
-    return [str(root() / env / "bin" / tool), *args]
+        return _with_env(env, [f"{WSL_ROOT}/{env}/bin/{tool}", *args])
+    return _with_env(env, [str(root() / env / "bin" / tool), *args])
 
 
 def path(p) -> str:
@@ -100,5 +110,5 @@ def path(p) -> str:
 
 def cmd_python(env: str) -> list:
     if wsl.is_windows():
-        return ["wsl.exe", "-d", wsl.DISTRO, "--", f"{WSL_ROOT}/{env}/bin/python"]
-    return [str(root() / env / "bin" / "python")]
+        return _with_env(env, [f"{WSL_ROOT}/{env}/bin/python"])
+    return _with_env(env, [str(root() / env / "bin" / "python")])
