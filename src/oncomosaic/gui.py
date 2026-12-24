@@ -702,7 +702,7 @@ class Main(QMainWindow):
         lanes, smap = set(), {}
         for r in range(self.table.rowCount()):
             a = (self.table.item(r, 3).text() if self.table.item(r, 3) else "").upper()
-            ln = "DNA" if a in ("WES", "WGS", "TARGETED") else "RNA" if a == "RNA" else "METH" if a.startswith("METH") else None
+            ln = "DNA" if a in ("WES", "WGS", "TARGETED") else "RNA" if a == "RNA" else "METH" if a.startswith("METH") or a in ("450K", "EPIC", "EPICV2", "850K") else None
             if ln:
                 lanes.add(ln); smap[self.table.item(r, 0).text().strip()] = ln
         self.pmap.reset(lanes, smap)
