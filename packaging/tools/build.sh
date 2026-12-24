@@ -93,7 +93,9 @@ unzip -oq fastqc.zip && rm -rf "$OUT/share/FastQC" && cp -r FastQC "$OUT/share/F
 
 # Pinned Java runtime (Temurin)
 os=$([ $WIN = 1 ] && echo windows || echo linux); ext=$([ $WIN = 1 ] && echo zip || echo tar.gz)
-fetch "https://api.adoptium.net/v3/binary/version/jdk-${JRE}/${os}/x64/jre/hotspot/normal/eclipse" "jre.$ext"
+# Temurin's GitHub release files are permanent; the api.adoptium.net redirector started refusing CI (403).
+jv=$(printf '%s' "$JRE" | sed 's/%2B/+/'); jmaj=${jv%%.*}
+fetch "https://github.com/adoptium/temurin${jmaj}-binaries/releases/download/jdk-${jv/+/%2B}/OpenJDK${jmaj}U-jre_x64_${os}_hotspot_${jv/+/_}.$ext" "jre.$ext"
 rm -rf "$OUT/jre" jre_x && mkdir jre_x
 if [ $WIN = 1 ]; then unzip -q jre.zip -d jre_x; else tar xzf jre.tar.gz -C jre_x; fi
 mv jre_x/* "$OUT/jre"
