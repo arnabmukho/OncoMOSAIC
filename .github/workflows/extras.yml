@@ -41,8 +41,7 @@ jobs:
             printf '#!/bin/sh\nH=$(cd "$(dirname "$0")" && pwd)\nexec "$H/python2" "$H/../strelka2/bin/%s" "$@"\n' $w > $X/strelka/bin/$w
             chmod +x $X/strelka/bin/$w
           done
-          # trim what is never used at run time
-          for e in main strelka; do rm -rf $X/$e/share/doc $X/$e/share/man $X/$e/share/info $X/$e/include $X/$e/pkgs; find $X/$e -name '*.a' -delete; done
+          # no trimming: conda-unpack rewrites prefixes in files it lists (headers included), so every listed file must stay
           du -sh $X $X/*
       - name: smoke test (relocated, like a user's install)
         run: |
