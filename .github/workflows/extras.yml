@@ -25,7 +25,7 @@ jobs:
       - name: environments
         run: |
           M="micromamba create -y -q -c conda-forge -c bioconda --strict-channel-priority"
-          $M -p $RUNNER_TEMP/main python=3.11 star=2.7.11b ensembl-vep=113.0 htslib=1.21
+          $M -p $RUNNER_TEMP/main python=3.11 star=2.7.11b ensembl-vep=113.0 htslib=1.21 perl-list-moreutils perl-list-moreutils-xs perl-dbi perl-json perl-set-intervaltree perl-perlio-gzip perl-bio-db-hts
           $M -p $RUNNER_TEMP/py2 python=2.7
           $M -p $RUNNER_TEMP/cp conda-pack
       - name: pack and assemble
@@ -50,6 +50,16 @@ jobs:
           (cd $T/main && ./bin/python ./bin/conda-unpack) && (cd $T/strelka && ../main/bin/python ./bin/conda-unpack)
           $T/main/bin/STAR --version
           $T/main/bin/vep --help | head -3
+          # real VEP run (GFF + FASTA mode, the app's flags) so a missing Perl module fails here, not on a user's machine
+          W=$RUNNER_TEMP/veptest; mkdir -p $W; cd $W
+          python3 -c "import random; random.seed(1); s=''.join(random.choice('ACGT') for _ in range(2000)); open('t.fa','w').write('>chr1\n'+'\n'.join(s[i:i+60] for i in range(0,2000,60))+'\n'); open('ref','w').write(s[499])"
+          printf '##gff-version 3\nchr1\tt\tgene\t101\t900\t.\t+\t.\tID=gene:G1;Name=TESTG;biotype=protein_coding\nchr1\tt\tmRNA\t101\t900\t.\t+\t.\tID=transcript:T1;Parent=gene:G1;Name=TESTG-201;biotype=protein_coding\nchr1\tt\texon\t101\t900\t.\t+\t.\tID=exon:E1;Parent=transcript:T1\nchr1\tt\tCDS\t101\t900\t.\t+\t0\tID=cds:C1;Parent=transcript:T1\n' > t.gff3
+          $T/main/bin/bgzip -f t.gff3 && $T/main/bin/tabix -p gff t.gff3.gz
+          R=$(cat ref); A=$([ "$R" = A ] && echo C || echo A)
+          printf '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=2000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t500\t.\t%s\t%s\t.\tPASS\t.\n' $R $A > t.vcf
+          PATH=$T/main/bin:$PATH $T/main/bin/vep --input_file t.vcf --output_file out.vcf --vcf --gff t.gff3.gz --fasta t.fa --symbol --hgvs --biotype --canonical --numbers --pick --allele_number --fork 2 --no_stats --force_overwrite
+          grep -v '^#' out.vcf; grep -q 'TESTG' out.vcf
+          cd -
           $T/strelka/bin/configureStrelkaSomaticWorkflow.py --help | head -3
           $T/strelka/bin/python --version
       - name: WSL2 image for Windows
