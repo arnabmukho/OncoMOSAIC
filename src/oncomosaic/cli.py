@@ -106,6 +106,10 @@ def main(argv: list[str] | None = None) -> int:
                         budget.ram_gb, resources.BWA_INDEX_GB + resources.OS_RESERVE_GB)
     if not a.dry_run:
         runtime.ensure(runtime.needed(assays, any(x.fastq_1 for x in sheet.samples)))
+        from . import extras
+        if extras.wanted(cfg, assays):
+            logging.info("Linux-only tools selected (STAR / Strelka2 / DeepVariant / VEP): preparing the extras engine")
+            extras.ensure()
         need, have = resources.check_disk(sheet, out)
         logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)
         if have < need and not a.ignore_disk:
@@ -156,13 +160,17 @@ def _run_args(p):
     d.add_argument("--mode", help="germline, somatic or germline,somatic")
     d.add_argument("--bed", help="target BED for WES/targeted panels")
     d.add_argument("--padding", type=int, help="bp added around each target")
-    d.add_argument("--somatic-callers", help="comma list: mutect2,varscan2")
+    d.add_argument("--somatic-callers", help="comma list: mutect2,varscan2,strelka2")
+    d.add_argument("--germline-callers", help="comma list: haplotypecaller,deepvariant,strelka2")
+    d.add_argument("--annotation-engine", choices=["csq", "vep"], help="csq (built in) or vep (Linux / WSL2)")
+    d.add_argument("--oncoplot-top", type=int, help="genes in the cohort oncoplot")
     d.add_argument("--min-vaf", type=float); d.add_argument("--tumor-only", action="store_true")
     d.add_argument("--germline-filter", choices=["hard", "vqsr"])
     d.add_argument("--no-bqsr", action="store_true"); d.add_argument("--no-markdup", action="store_true")
     d.add_argument("--no-annotation", action="store_true")
     d.add_argument("--online-annotation", action="store_true", help="enrich variants via MyVariant.info")
     r = p.add_argument_group("RNA-seq")
+    r.add_argument("--aligner", choices=["hisat2", "star"], help="RNA aligner (star: Linux / WSL2, 32 GB RAM)")
     r.add_argument("--strandedness", choices=["auto", "unstranded", "forward", "reverse"])
     r.add_argument("--min-mapq", type=int)
     r.add_argument("--deg-methods", help="comma list: deseq2,edger,limma")
@@ -193,6 +201,9 @@ def apply_flags(cfg: dict, a) -> None:
     put("dna.somatic.callers", CSV(a.somatic_callers) if a.somatic_callers else None)
     put("dna.somatic.min_vaf", a.min_vaf); put("dna.somatic.tumor_only_allowed", True if a.tumor_only else None)
     put("dna.germline.filter", a.germline_filter)
+    put("dna.germline.callers", CSV(a.germline_callers) if a.germline_callers else None)
+    put("annotation.engine", a.annotation_engine); put("mutations.oncoplot_top", a.oncoplot_top)
+    put("rna.aligner", a.aligner)
     if a.no_bqsr: cfg["dna"]["bqsr"] = False
     if a.no_markdup: cfg["dna"]["mark_duplicates"] = False
     if a.no_annotation: cfg["annotation"]["enabled"] = False

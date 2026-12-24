@@ -36,37 +36,44 @@ LINES = {  # line id: (colour, legend)
 STATIONS = [
     ("dqc", "DNA", "FastQC", 170, 150, "above", ("fastqc_",)),
     ("dtrim", "DNA", "fastp", 280, 150, "below", ("fastp_",)),
-    ("dalign", "DNA", "BWA-MEM", 400, 150, "above", ("bwa_", "sort_")),
-    ("dmd", "DNA", "markdup", 510, 150, "above", ("markdup_",)),
-    ("dbqsr", "DNA", "GATK BQSR", 620, 150, "above", ("bqsr_",)),
-    ("dgerm", "DNA", "HaplotypeCaller", 760, 90, "above", ("haplotypecaller_", "germline_filter_")),
-    ("dsom", "DNA", "Mutect2 · VarScan2", 760, 210, "below", ("mutect2_", "varscan2_", "consensus_")),
-    ("dann", "DNA", "bcftools csq", 900, 150, "above", ("annotate_",)),
-    ("rqc", "RNA", "FastQC", 170, 330, "above", ("fastqc_",)),
-    ("rtrim", "RNA", "fastp", 280, 330, "below", ("fastp_",)),
-    ("ralign", "RNA", "HISAT2", 430, 330, "below", ("hisat2_", "rnasort_")),
-    ("rcount", "RNA", "featureCounts", 600, 330, "above", ("counts_",)),
-    ("rtpm", "RNA", "TPM · FPKM", 760, 330, "below", ("rna_matrices",)),
-    ("mread", "METH", "IDAT import", 170, 460, "above", ("methylation_",)),
-    ("mqc", "METH", "detection P", 320, 460, "below", ("methylation_",)),
-    ("mnorm", "METH", "Noob / Funnorm", 470, 460, "above", ("methylation_",)),
-    ("mmask", "METH", "probe masks", 620, 460, "below", ("methylation_",)),
-    ("mbeta", "METH", "β · M values", 760, 460, "above", ("methylation_",)),
+    ("dalign", "DNA", "BWA-MEM", 390, 150, "above", ("bwa_", "sort_")),
+    ("dmd", "DNA", "markdup", 500, 150, "above", ("markdup_",)),
+    ("dbqsr", "DNA", "GATK BQSR", 610, 150, "above", ("bqsr_",)),
+    ("dgerm", "DNA", "HaplotypeCaller\nDeepVariant · Strelka2", 750, 84, "above",
+     ("haplotypecaller_", "germline_filter_", "deepvariant_", "strelka2_germline_")),
+    ("dsom", "DNA", "Mutect2 · VarScan2\nStrelka2 · consensus", 750, 216, "below",
+     ("mutect2_", "varscan2_", "strelka2_", "consensus_")),
+    ("dann", "DNA", "VEP · csq\nClinVar · gnomAD", 880, 150, "above", ("annotate_",)),
+    ("dmaf", "DNA", "MAF", 990, 150, "below", ("maf_",)),
+    ("donco", "DNA", "oncoplot · TMB\nlollipops", 1100, 150, "above", ("mutation_plots",)),
+    ("rqc", "RNA", "FastQC", 170, 340, "above", ("fastqc_",)),
+    ("rtrim", "RNA", "fastp", 280, 340, "below", ("fastp_",)),
+    ("ralign", "RNA", "HISAT2 · STAR", 420, 340, "below", ("hisat2_", "rnasort_", "star_")),
+    ("rcount", "RNA", "featureCounts", 580, 340, "above", ("counts_",)),
+    ("rtpm", "RNA", "TPM · FPKM", 740, 340, "below", ("rna_matrices",)),
+    ("rdeg", "RNA", "DESeq2 · edgeR\nlimma-voom", 900, 340, "above", ("deg",)),
+    ("mread", "METH", "IDAT import", 170, 480, "above", ("methylation_",)),
+    ("mqc", "METH", "detection P", 320, 480, "below", ("methylation_",)),
+    ("mnorm", "METH", "Noob / Funnorm", 470, 480, "above", ("methylation_",)),
+    ("mmask", "METH", "probe masks", 620, 480, "below", ("methylation_",)),
+    ("mbeta", "METH", "β · M values", 760, 480, "above", ("methylation_",)),
 ]
 # files: id, label, x, y, line it belongs to
 FILES = [
-    ("f_fq_dna", "fastq", 40, 150, "DNA"), ("f_vcf", "vcf", 1035, 150, "DNA"), ("f_bam", "bam", 560, 250, "QC"),
-    ("f_fq_rna", "fastq", 40, 330, "RNA"), ("f_counts", "tsv", 900, 330, "RNA"),
-    ("f_idat", "idat", 40, 460, "METH"), ("f_beta", "tsv", 900, 460, "METH"),
-    ("f_fasta", "fasta", 40, 240, "REF"),
+    ("f_fq_dna", "fastq", 40, 150, "DNA"), ("f_vcf", "vcf", 990, 40, "DNA"), ("f_maf", "maf", 1230, 150, "DNA"),
+    ("f_bam", "bam", 560, 255, "QC"),
+    ("f_fq_rna", "fastq", 40, 340, "RNA"), ("f_deg", "plot", 1040, 340, "RNA"),
+    ("f_idat", "idat", 40, 480, "METH"), ("f_beta", "tsv", 900, 480, "METH"),
+    ("f_fasta", "fasta", 40, 245, "REF"),
 ]
 # tracks: line, from, to (station or file ids)
 TRACKS = [
     ("DNA", "f_fq_dna", "dqc"), ("DNA", "dqc", "dtrim"), ("DNA", "dtrim", "dalign"), ("DNA", "dalign", "dmd"),
     ("DNA", "dmd", "dbqsr"), ("DNA", "dbqsr", "dgerm"), ("DNA", "dbqsr", "dsom"), ("DNA", "dgerm", "dann"),
-    ("DNA", "dsom", "dann"), ("DNA", "dann", "f_vcf"),
+    ("DNA", "dsom", "dann"), ("DNA", "dann", "f_vcf"), ("DNA", "dann", "dmaf"), ("DNA", "dmaf", "donco"),
+    ("DNA", "donco", "f_maf"),
     ("RNA", "f_fq_rna", "rqc"), ("RNA", "rqc", "rtrim"), ("RNA", "rtrim", "ralign"), ("RNA", "ralign", "rcount"),
-    ("RNA", "rcount", "rtpm"), ("RNA", "rtpm", "f_counts"),
+    ("RNA", "rcount", "rtpm"), ("RNA", "rtpm", "rdeg"), ("RNA", "rdeg", "f_deg"),
     ("METH", "f_idat", "mread"), ("METH", "mread", "mqc"), ("METH", "mqc", "mnorm"), ("METH", "mnorm", "mmask"),
     ("METH", "mmask", "mbeta"), ("METH", "mbeta", "f_beta"),
     ("REF", "f_fasta", "dalign"), ("REF", "f_fasta", "ralign"),
@@ -235,7 +242,7 @@ class Station(Node):
         return self.pos()
 
     def boundingRect(self):
-        return QRectF(-70, -48, 140, 96)
+        return QRectF(-80, -60, 160, 120)
 
     def set_state(self, st):
         self.state = st
@@ -274,7 +281,7 @@ class Station(Node):
             p.setPen(C("#14213d")); p.drawText(chip, Qt.AlignCenter, f"{int(self.pct)}%")
         f = QFont("Segoe UI"); f.setPointSizeF(9); f.setBold(True); p.setFont(f)
         p.setPen(C("#b9b09d") if dim else C("#1b1f2a"))
-        rect = QRectF(-70, -46, 140, 26) if self.where == "above" else QRectF(-70, 20, 140, 26)
+        rect = QRectF(-80, -58, 160, 38) if self.where == "above" else QRectF(-80, 20, 160, 38)
         p.drawText(rect, Qt.AlignHCenter | (Qt.AlignBottom if self.where == "above" else Qt.AlignTop), self.label)
 
 
@@ -338,6 +345,28 @@ class FileBadge(Node):
                     v = ((r_ * 7 + k * 11 + 3) % 10) / 10
                     col = C(c); col.setAlphaF(0.18 + 0.82 * v)
                     p.setBrush(col); p.drawRoundedRect(QRectF(cx - 18 + k * 7.4, cy - 14 + r_ * 7.4, 6.2, 6.2), 1.4, 1.4)
+        elif self.label == "maf":            # oncoplot: genes x samples with mutation colours
+            cols = ["#2f9e62", "#e85d5d", "#8f63e8", "#f2b632", "#3a9bdc"]
+            for r_ in range(4):
+                for k in range(6):
+                    v = (r_ * 5 + k * 3 + r_ * k) % 7
+                    col = C(cols[v % 5]) if v < 4 - r_ // 2 else C("#e3ded2")
+                    p.setBrush(col); p.drawRect(QRectF(cx - 18 + k * 6.2, cy - 12 + r_ * 6.6, 5.2, 5.6))
+            p.setBrush(c.darker(110))
+            for k, hgt in enumerate([5, 9, 4, 11, 6, 8]):
+                p.drawRect(QRectF(cx - 18 + k * 6.2, cy - 13.5 - hgt * 0.5, 5.2, hgt * 0.5))
+        elif self.label == "plot":           # volcano plot: grey cloud, red up, blue down
+            p.setPen(QPen(C("#cfc8b8"), 1)); p.drawLine(QPointF(cx - 19, cy + 13), QPointF(cx + 19, cy + 13))
+            p.setPen(Qt.NoPen)
+            for i in range(31):
+                x = -1 + 2 * i / 30
+                for j, k in enumerate((0.35, 0.7, 1.0)):
+                    y = x * x * 26 * k + ((i * 7 + j * 3) % 5) * 0.6
+                    if y > 27:
+                        continue
+                    sig = abs(x) > 0.5 and k > 0.5
+                    col = (C("#e4572e") if x > 0 else C("#3a86c8")) if sig else C("#c4bdae")
+                    p.setBrush(col); p.drawEllipse(QPointF(cx + x * 17, cy + 11 - y), 1.6, 1.6)
         elif self.label == "idat":           # Infinium bead array, two-colour fluorescence
             for r_ in range(4):
                 for k in range(5):
@@ -475,10 +504,11 @@ class PipelineGraph(QGraphicsView):
             t.train = None; t.update()
 
     def _lane_of(self, task: str):
-        if task.startswith(("mutect2_", "varscan2_", "consensus_", "annotate_", "haplotypecaller_",
-                            "germline_filter_", "bqsr_", "markdup_", "bwa_", "sort_")):
+        if task.startswith(("mutect2_", "varscan2_", "consensus_", "annotate_", "haplotypecaller_", "strelka2_",
+                            "deepvariant_", "germline_filter_", "bqsr_", "markdup_", "bwa_", "sort_", "maf_",
+                            "mutation_plots")):
             return "DNA"
-        if task.startswith(("hisat2_", "rnasort_", "counts_", "rna_matrices")):
+        if task.startswith(("hisat2_", "rnasort_", "counts_", "rna_matrices", "star_", "deg")):
             return "RNA"
         if task.startswith("methylation_"):
             return "METH"
@@ -496,7 +526,14 @@ class PipelineGraph(QGraphicsView):
             if st[sid].state == RUNNING:
                 st[sid].set_state(DONE)
         lane = self._lane_of(task)
-        hits = [sid for sid, s in st.items() if (lane is None or s.line == lane) and task.startswith(self.prefix[sid])]
+        best = {}
+        for sid, s_ in st.items():
+            if lane is None or s_.line == lane:
+                m = max((len(px) for px in self.prefix[sid] if task.startswith(px)), default=0)
+                if m:
+                    best[sid] = m
+        top = max(best.values(), default=0)
+        hits = [sid for sid, m in best.items() if m == top]
         for sid in hits:
             if st[sid].state != FAILED:
                 st[sid].set_state(DONE if already_done else RUNNING)
@@ -506,7 +543,7 @@ class PipelineGraph(QGraphicsView):
             t.train = 0.0 if (isinstance(t.b, Station) and t.b.sid in self.current and t.line != "REF") else None
             t.update()
 
-    OUT = {"DNA": "f_vcf", "RNA": "f_counts", "METH": "f_beta"}
+    OUT = {"DNA": "f_maf", "RNA": "f_deg", "METH": "f_beta"}
 
     def _update_progress(self):
         st = self._stations()

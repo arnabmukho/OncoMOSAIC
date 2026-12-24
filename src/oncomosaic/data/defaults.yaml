@@ -22,9 +22,10 @@ dna:
   bqsr: true
   germline:
     caller: haplotypecaller
+    callers: [haplotypecaller]   # any of haplotypecaller | deepvariant | strelka2 (last two: Linux / WSL2)
     filter: hard                 # hard | vqsr (vqsr needs >=30 WES / 1 WGS samples)
   somatic:
-    callers: [mutect2, varscan2] # consensus reported in addition to per-caller calls
+    callers: [mutect2, varscan2] # any of mutect2 | varscan2 | strelka2 (Linux / WSL2); consensus = called by >= 2
     min_vaf: 0.05
     min_depth_tumor: 10
     min_depth_normal: 8
@@ -35,11 +36,14 @@ mutations:
 
 annotation:
   enabled: true
+  engine: csq                 # csq (bcftools, built in) | vep (Ensembl VEP with GENCODE GFF3, Linux / WSL2)
   online: false               # MyVariant.info enrichment (rsID, CADD, COSMIC) for final variants
   max_online: 5000
 
 rna:
-  aligner: hisat2
+  aligner: hisat2                # hisat2 (all systems, ~8 GB RAM) | star (Linux / WSL2, index built once, >= 32 GB RAM)
+  star_twopass: Basic            # STAR two-pass mode: Basic | None
+  star_overhang: 100
   strandedness: auto             # auto | unstranded | forward | reverse
   counts: featurecounts          # gene-level raw counts on GENCODE gene_id
   feature_type: exon

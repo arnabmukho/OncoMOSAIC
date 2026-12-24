@@ -125,6 +125,48 @@ def card(title=None, accent=None, hint=None):
     return f, v
 
 
+class ResponsiveGrid(QWidget):
+    """Two columns of cards on wide windows, one column on narrow ones (laptops, 125-150% scaling)."""
+    def __init__(self, breakpoint=1080):
+        super().__init__()
+        self.items, self.bp, self.cols = [], breakpoint, None
+        self.g = QGridLayout(self); self.g.setContentsMargins(0, 0, 0, 0); self.g.setSpacing(18)
+
+    def add(self, w, r, c, rs=1, cs=1):
+        self.items.append((w, r, c, rs, cs)); self._place(force=True)
+
+    def _place(self, force=False):
+        cols = 2 if self.width() >= self.bp else 1
+        if cols == self.cols and not force:
+            return
+        self.cols = cols
+        for w, *_ in self.items:
+            self.g.removeWidget(w)
+        for i, (w, r, c, rs, cs) in enumerate(self.items):
+            if cols == 2:
+                self.g.addWidget(w, r, c, rs, cs)
+            else:
+                self.g.addWidget(w, i, 0)
+        for k in range(2):
+            self.g.setColumnStretch(k, 1 if k < cols else 0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self._place()
+
+    def minimumSizeHint(self):
+        from PySide6.QtCore import QSize
+        return QSize(min((w.minimumSizeHint().width() for w, *_ in self.items), default=0), 0)
+
+
+def toggles(*ts, cols=2):
+    """Toggle switches laid out in a small grid so cards never overflow."""
+    w = QWidget(); g = QGridLayout(w); g.setContentsMargins(0, 0, 0, 0); g.setHorizontalSpacing(14); g.setVerticalSpacing(6)
+    for i, t in enumerate(ts):
+        g.addWidget(t, i // cols, i % cols)
+    g.setColumnStretch(cols, 1)
+    return w
+
+
 def row(lbl, widget, tip=None):
     w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
     l = QLabel(lbl); l.setMinimumWidth(150)
@@ -208,7 +250,8 @@ class Main(QMainWindow):
         h.addWidget(self._sidebar())
         self.pages = QStackedWidget(); self.pages.setObjectName("workspace")
         h.addWidget(self.pages, 1)
-        for p in (self._samples_page(), self._analysis_page(), self._run_page(), self._reference_page()):
+        for p in (self._samples_page(), self._analysis_page(), self._run_page(), self._results_page(),
+                  self._reference_page()):
             self.pages.addWidget(p)
         self.go(0)
 
@@ -228,7 +271,7 @@ class Main(QMainWindow):
         tl.setContentsMargins(0, 6, 0, 22)
         v.addWidget(tl)
         self.nav = []
-        for i, (glyph, text) in enumerate([("◧", "Samples"), ("⚙", "Analysis"), ("▶", "Run"), ("⛁", "Reference data")]):
+        for i, (glyph, text) in enumerate([("◧", "Samples"), ("⚙", "Analysis"), ("▶", "Run"), ("◔", "Results"), ("⛁", "Reference data")]):
             b = QPushButton(f"  {glyph}   {text}"); b.setObjectName("nav"); b.setCheckable(True)
             b.clicked.connect(lambda _=False, i=i: self.go(i))
             v.addWidget(b); self.nav.append(b)
@@ -459,7 +502,7 @@ class Main(QMainWindow):
         c = self.cfg
         w, v = self.page("Analysis", "The defaults follow community best practice. Change only what your "
                                      "study design needs. Every setting is saved with the results.")
-        grid = QGridLayout(); grid.setSpacing(18); v.addLayout(grid)
+        grid = ResponsiveGrid(); v.addWidget(grid)
 
         f, l = card("General", NORMAL)
         self.outdir = QLineEdit(str(Path.home() / "OncoMOSAIC_results"))
@@ -469,50 +512,68 @@ class Main(QMainWindow):
         l.addWidget(row("CPU threads", self.threads)); l.addWidget(row("Memory limit", self.memory))
         self.keep = Toggle("Keep intermediate files"); l.addWidget(self.keep)
         l.addWidget(label("Intermediates are deleted as soon as they are used, which keeps disk use low.", "hint", True))
-        grid.addWidget(f, 0, 0)
+        grid.add(f, 0, 0)
 
         f, l = card("Genome: WES · WGS · panels", DNA)
-        sw = QWidget(); sh = QHBoxLayout(sw); sh.setContentsMargins(0, 0, 0, 0)
         self.germline = Toggle("Germline"); self.germline.setChecked(True)
         self.somatic = Toggle("Somatic"); self.somatic.setChecked(True)
-        sh.addWidget(self.germline); sh.addWidget(self.somatic); sh.addStretch()
-        l.addWidget(row("Variant calling", sw))
+        l.addWidget(row("Variant calling", toggles(self.germline, self.somatic)))
         self.bed = QLineEdit(); self.bed.setPlaceholderText("optional: capture kit or panel BED")
         l.addWidget(row("Target regions", self._with_browse(self.bed)))
         self.padding = QSpinBox(); self.padding.setRange(0, 5000); self.padding.setValue(c["interval_padding"]); self.padding.setSuffix(" bp")
         l.addWidget(row("Padding", self.padding))
-        cw = QWidget(); ch = QHBoxLayout(cw); ch.setContentsMargins(0, 0, 0, 0)
         self.m2 = Toggle("Mutect2"); self.m2.setChecked(True); self.vs = Toggle("VarScan2"); self.vs.setChecked(True)
-        ch.addWidget(self.m2); ch.addWidget(self.vs); ch.addStretch()
-        l.addWidget(row("Somatic callers", cw))
+        self.sk = Toggle("Strelka2 ᴸ")
+        l.addWidget(row("Somatic callers", toggles(self.m2, self.vs, self.sk),
+                        "Variants called by two or more callers form the consensus set used for the MAF"))
+        self.hc = Toggle("HaplotypeCaller"); self.hc.setChecked(True)
+        self.dv = Toggle("DeepVariant ᶜ"); self.skg = Toggle("Strelka2 ᴸ")
+        l.addWidget(row("Germline callers", toggles(self.hc, self.dv, self.skg)))
         self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); l.addWidget(row("Minimum VAF", self.minvaf))
         self.gfilter = QComboBox(); self.gfilter.addItems(["hard", "vqsr"]); l.addWidget(row("Germline filtering", self.gfilter))
         self.bqsr = Toggle("Base quality recalibration"); self.bqsr.setChecked(c["dna"]["bqsr"]); l.addWidget(self.bqsr)
         self.tonly = Toggle("Allow tumor-only calling"); self.tonly.setChecked(True); l.addWidget(self.tonly)
-        self.annot = Toggle("Annotate variants (GENCODE, ClinVar, gnomAD)"); self.annot.setChecked(True); l.addWidget(self.annot)
-        self.online = Toggle("Add rsID, CADD and COSMIC from MyVariant.info (online)"); l.addWidget(self.online)
-        grid.addWidget(f, 0, 1, 2, 1)
+        self.annot = Toggle("Annotate variants, build MAF and oncoplot"); self.annot.setChecked(True); l.addWidget(self.annot)
+        self.engine = QComboBox(); self.engine.addItems(["bcftools csq (built in)", "Ensembl VEP ᴸ"])
+        l.addWidget(row("Annotation engine", self.engine))
+        self.top = QSpinBox(); self.top.setRange(5, 100); self.top.setValue(c.get("mutations", {}).get("oncoplot_top", 20))
+        l.addWidget(row("Oncoplot genes", self.top))
+        l.addWidget(label("ᴸ Linux tool: runs natively on Linux and through WSL2 on Windows (enabled by the installer). "
+                          "ᶜ DeepVariant runs from Google's official container (Apptainer, Singularity or Docker).", "hint", True))
+        self.online = Toggle("Online rsID · CADD · COSMIC"); self.online.setToolTip("Looks up final variants on MyVariant.info; needs internet"); l.addWidget(self.online)
+        grid.add(f, 0, 1, 2, 1)
 
         f, l = card("Transcriptome: RNA-seq", RNA)
         self.strand = QComboBox(); self.strand.addItems(["auto", "unstranded", "forward", "reverse"])
         l.addWidget(row("Library strandedness", self.strand))
         self.mapq = QSpinBox(); self.mapq.setRange(0, 60); self.mapq.setValue(c["rna"]["min_mapq"])
         l.addWidget(row("Minimum MAPQ", self.mapq))
-        l.addWidget(label("Outputs: raw counts, TPM and FPKM per gene (GENCODE v50).", "hint", True))
-        grid.addWidget(f, 1, 0)
+        self.aligner = QComboBox(); self.aligner.addItems(["HISAT2 (8 GB RAM)", "STAR two-pass ᴸ (32 GB RAM)"])
+        l.addWidget(row("Aligner", self.aligner))
+        self.deseq = Toggle("DESeq2"); self.edger = Toggle("edgeR"); self.limma = Toggle("limma-voom")
+        for t in (self.deseq, self.edger, self.limma):
+            t.setChecked(True)
+        l.addWidget(row("Differential expression", toggles(self.deseq, self.edger, self.limma),
+                        "Groups come from the samplesheet 'condition' column, else tumor vs normal"))
+        g = c["rna"]["deg"]
+        self.degref = QLineEdit(g["reference_group"]); l.addWidget(row("Reference group", self.degref))
+        self.fdr = QLineEdit(str(g["fdr"])); l.addWidget(row("FDR", self.fdr))
+        self.lfc = QLineEdit(str(g["min_abs_log2fc"])); l.addWidget(row("Min |log2 FC|", self.lfc))
+        l.addWidget(label("Outputs: counts, TPM, FPKM; DEG tables, volcano, MA, PCA and heatmaps.", "hint", True))
+        grid.add(f, 1, 0)
 
         f, l = card("Epigenome: 450K · EPIC · EPICv2", METH)
         self.norm = QComboBox(); self.norm.addItems(["noob", "funnorm", "quantile", "swan"]); l.addWidget(row("Normalisation", self.norm))
         self.detp = QLineEdit(str(c["methylation"]["detection_p"])); l.addWidget(row("Detection P", self.detp))
         self.mask = Toggle("Mask SNP and cross-reactive probes"); self.mask.setChecked(True); l.addWidget(self.mask)
         self.dropxy = Toggle("Remove chrX / chrY probes"); l.addWidget(self.dropxy)
-        grid.addWidget(f, 2, 0)
+        grid.add(f, 2, 0)
 
         f, l = card("Read preprocessing", TUMOR)
         self.minq = QSpinBox(); self.minq.setRange(0, 40); self.minq.setValue(c["qc"]["fastp"]["qualified_quality_phred"])
         self.minlen = QSpinBox(); self.minlen.setRange(10, 300); self.minlen.setValue(c["qc"]["fastp"]["length_required"])
         l.addWidget(row("Base quality ≥", self.minq)); l.addWidget(row("Read length ≥", self.minlen))
-        grid.addWidget(f, 2, 1)
+        grid.add(f, 2, 1)
         v.addStretch()
         return w
 
@@ -535,11 +596,23 @@ class Main(QMainWindow):
             "keep_intermediates": self.keep.isChecked(),
             "targets_bed": self.bed.text().strip() or None, "interval_padding": self.padding.value(),
             "qc": {"fastp": {"qualified_quality_phred": self.minq.value(), "length_required": self.minlen.value()}},
-            "dna": {"bqsr": self.bqsr.isChecked(), "germline": {"filter": self.gfilter.currentText()},
-                    "somatic": {"callers": [n for n, b in (("mutect2", self.m2), ("varscan2", self.vs)) if b.isChecked()],
+            "dna": {"bqsr": self.bqsr.isChecked(),
+                    "germline": {"filter": self.gfilter.currentText(),
+                                 "callers": [n for n, b in (("haplotypecaller", self.hc), ("deepvariant", self.dv),
+                                                            ("strelka2", self.skg)) if b.isChecked()] or ["haplotypecaller"]},
+                    "somatic": {"callers": [n for n, b in (("mutect2", self.m2), ("varscan2", self.vs),
+                                                           ("strelka2", self.sk)) if b.isChecked()],
                                 "tumor_only_allowed": self.tonly.isChecked(), "min_vaf": float(self.minvaf.text())}},
-            "annotation": {"enabled": self.annot.isChecked(), "online": self.online.isChecked()},
-            "rna": {"strandedness": self.strand.currentText(), "min_mapq": self.mapq.value()},
+            "annotation": {"enabled": self.annot.isChecked(), "online": self.online.isChecked(),
+                           "engine": "vep" if self.engine.currentIndex() == 1 else "csq"},
+            "mutations": {"oncoplot_top": self.top.value()},
+            "rna": {"strandedness": self.strand.currentText(), "min_mapq": self.mapq.value(),
+                    "aligner": "star" if self.aligner.currentIndex() == 1 else "hisat2",
+                    "deg": {"enabled": any(t.isChecked() for t in (self.deseq, self.edger, self.limma)),
+                            "methods": [n for n, t in (("deseq2", self.deseq), ("edger", self.edger), ("limma", self.limma))
+                                        if t.isChecked()] or ["edger"],
+                            "reference_group": self.degref.text().strip() or "normal",
+                            "fdr": float(self.fdr.text()), "min_abs_log2fc": float(self.lfc.text())}},
             "methylation": {"normalization": self.norm.currentText(), "detection_p": float(self.detp.text()),
                             "mask_probes": self.mask.isChecked(), "drop_xy_probes": self.dropxy.isChecked()},
         }
@@ -564,11 +637,62 @@ class Main(QMainWindow):
         v.addWidget(f)
         split = QHBoxLayout(); split.setSpacing(16)
         self.steps = QListWidget(); self.steps.setObjectName("steps"); self.steps.setFixedWidth(330)
+        self.steps.setToolTip("Click a step to see the exact commands it ran and their output")
+        self.steps.itemClicked.connect(self._step_details)
+        right = QVBoxLayout(); right.setSpacing(8)
+        lh = QHBoxLayout()
+        self.detail_title = label("Click a step to see its commands and output", "hint")
+        self.log_btn = QPushButton("▸ Show full log and commands"); self.log_btn.setObjectName("ghost")
+        self.log_btn.setCheckable(True); self.log_btn.toggled.connect(self._toggle_log)
+        lh.addWidget(self.detail_title, 1); lh.addWidget(self.log_btn)
+        right.addLayout(lh)
+        self.detail = QPlainTextEdit(); self.detail.setObjectName("console"); self.detail.setReadOnly(True)
+        self.detail.setMinimumHeight(200); self.detail.hide()
         self.log = QPlainTextEdit(); self.log.setObjectName("console"); self.log.setReadOnly(True)
-        self.log.setMinimumHeight(260)
-        split.addWidget(self.steps); split.addWidget(self.log, 1)
+        self.log.setMinimumHeight(260); self.log.hide()
+        right.addWidget(self.detail, 1); right.addWidget(self.log, 1); right.addStretch()
+        split.addWidget(self.steps); split.addLayout(right, 1)
         v.addLayout(split, 1)
         return w
+
+    def _toggle_log(self, on):
+        self.log.setVisible(on)
+        self.log_btn.setText("▾ Hide full log and commands" if on else "▸ Show full log and commands")
+
+    def _step_details(self, item):
+        name = item.data(Qt.UserRole + 1)
+        if not name:
+            return
+        f = Path(self.outdir.text()) / "logs" / f"{name}.log"
+        self.detail_title.setText(f"Step: {name.replace('_', ' ')}   ·   {f}")
+        if f.exists():
+            txt = f.read_text(errors="replace")
+            self.detail.setPlainText(txt[-200_000:] or "(this step has not written anything yet)")
+        else:
+            self.detail.setPlainText("No log yet: this step has not started.")
+        self.detail.show()
+
+    # ------------------------------------------------------------------ results
+    def _results_page(self):
+        from .gui_results import ResultsBrowser
+        from .tools import find
+        w, v = self.page("Results", "Every output of the run in one place: the HTML report, plots, DEG and "
+                                    "mutation tables, MAF, VCF, alignments, reads and logs.")
+        top = QHBoxLayout()
+        b = QPushButton("Open results folder…"); b.setObjectName("ghost"); b.clicked.connect(self._pick_results)
+        top.addStretch(); top.addWidget(b); v.addLayout(top)
+        try:
+            st = find("samtools")
+        except FileNotFoundError:
+            st = "samtools"
+        self.results = ResultsBrowser(st); self.results.setMinimumHeight(640)
+        v.addWidget(self.results, 1)
+        return w
+
+    def _pick_results(self):
+        d = QFileDialog.getExistingDirectory(self, "Results folder", self.outdir.text())
+        if d:
+            self.results.open(d)
 
     def _launch(self, args, page=2):
         if self.proc:
@@ -608,8 +732,9 @@ class Main(QMainWindow):
         if self.proc:
             self.proc.kill()
 
-    def _step(self, text, colour, glyph):
+    def _step(self, text, colour, glyph, task=None):
         it = QListWidgetItem(f"{glyph}  {text}"); it.setForeground(C(colour)); it.setData(Qt.UserRole, colour)
+        it.setData(Qt.UserRole + 1, task)
         self.steps.addItem(it)
         self.steps.scrollToBottom()
 
@@ -623,7 +748,7 @@ class Main(QMainWindow):
             m = re.search(r"INFO (run|skip \(done\)) (\S+)", line)
             if m:
                 done = m.group(1) != "run"
-                self._step(m.group(2).replace("_", " "), MUTED if done else INK, "✓" if done else "●")
+                self._step(m.group(2).replace("_", " "), MUTED if done else INK, "✓" if done else "●", m.group(2))
                 self.pmap.task_started(m.group(2), already_done=done)
                 self.total_steps += 1
                 if self.planned:
@@ -637,6 +762,10 @@ class Main(QMainWindow):
         self.status.setText("Finished. Results are in the results folder." if ok else f"Stopped (exit code {code}). See the log.")
         self._step("finished" if ok else "stopped", NORMAL if ok else TUMOR, "★" if ok else "✕")
         self.pmap.finished(ok)
+        if hasattr(self, "results"):
+            self.results.open(self.outdir.text())
+        if not ok:
+            self.log_btn.setChecked(True)
         self.proc = None; self.stop_btn.setEnabled(False)
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(True)

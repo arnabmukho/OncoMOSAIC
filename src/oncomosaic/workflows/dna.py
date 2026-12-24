@@ -60,6 +60,13 @@ def align(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
 
 
 def germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    callers = cfg["dna"]["germline"].get("callers") or ["haplotypecaller"]
+    if "deepvariant" in callers:
+        deepvariant(r, s, bam, cfg, ref, out)
+    if "strelka2" in callers:
+        strelka_germline(r, s, bam, cfg, ref, out)
+    if "haplotypecaller" not in callers:
+        return
     d = out / "variants" / "germline" / s.sample
     raw = d / f"{s.sample}.haplotypecaller.vcf.gz"
     filt = d / f"{s.sample}.germline.filtered.vcf.gz"
@@ -135,6 +142,8 @@ def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Refe
              "--min-var-freq", sc["min_vaf"], "--strand-filter", "1"],
             lambda b=base, f=final: vcfutil.merge_varscan(b, f)]))
         produced.append(final)
+    if "strelka2" in callers and nbam:
+        produced.append(strelka_somatic(r, pid, tbam, nbam, cfg, ref, d))
     for v in produced:
         add_annotation(r, v, cfg, ref, out)
     primary = produced[0] if produced else None
@@ -171,3 +180,89 @@ def add_annotation(r: Runner, vcf: Path, cfg: dict, ref: Reference, out: Path) -
     r.add(Task(f"annotate_{stem}", [tsv], inputs=[vcf], cmds=[
         lambda: annotate.annotate_vcf(vcf, ann, ref, cfg),
         lambda: annotate.report(ann, tsv, a.get("online", False), cache, a.get("max_online", 5000))]))
+
+
+def _call_regions(r: Runner, cfg: dict, d: Path) -> list:
+    """Strelka / DeepVariant want a bgzipped + indexed BED of target regions."""
+    bed = cfg.get("targets_bed")
+    if not bed:
+        return []
+    gz = d / "call_regions.bed.gz"
+    return [gz, lambda: _bgzip_bed(bed, gz)]
+
+
+def _bgzip_bed(bed, gz: Path) -> None:
+    import gzip as _g
+    import subprocess
+    gz.parent.mkdir(parents=True, exist_ok=True)
+    op = _g.open if str(bed).endswith(".gz") else open
+    rows = []
+    with op(bed, "rt") as fh:
+        for line in fh:
+            f = line.rstrip("\n").split("\t")
+            if len(f) >= 3 and f[1].isdigit():
+                rows.append((f[0], int(f[1]), int(f[2])))
+    rows.sort()
+    plain = gz.with_suffix("")
+    plain.write_text("".join(f"{c}\t{a}\t{b}\n" for c, a, b in rows))
+    subprocess.run([find("bgzip"), "-f", str(plain)], check=True)
+    subprocess.run([find("tabix"), "-f", "-p", "bed", str(gz)], check=True)
+
+
+def strelka_somatic(r: Runner, pid: str, tbam: Path, nbam: Path, cfg: dict, ref: Reference, d: Path) -> Path:
+    from .. import extras
+    run = d / "strelka2"
+    final = d / f"{pid}.strelka2.vcf.gz"
+    regions = _call_regions(r, cfg, d)
+    bcf = find("bcftools")
+    snv, ind = run / "results" / "variants" / "somatic.snvs.vcf.gz", run / "results" / "variants" / "somatic.indels.vcf.gz"
+    conf = extras.cmd("configureStrelkaSomaticWorkflow.py", "--normalBam", nbam, "--tumorBam", tbam,
+                      "--referenceFasta", ref.fasta, "--runDir", run,
+                      *(["--exome"] if cfg.get("targets_bed") else []),
+                      *(["--callRegions", regions[0]] if regions else []))
+    r.add(Task(f"strelka2_{pid}", [final], inputs=[tbam, nbam], cmds=[
+        *( [regions[1]] if regions else []),
+        lambda: __import__("shutil").rmtree(run, ignore_errors=True),
+        conf,
+        extras.cmd_python("strelka") + [extras.path(run / "runWorkflow.py"), "-m", "local", "-j", cfg["threads"]],
+        [bcf, "concat", "-a", "-Oz", "-o", d / "strelka2.concat.vcf.gz", snv, ind],
+        [bcf, "sort", "-Oz", "-o", final, d / "strelka2.concat.vcf.gz"],
+        [bcf, "index", "-t", "-f", final],
+        lambda: (d / "strelka2.concat.vcf.gz").unlink(missing_ok=True)]))
+    return final
+
+
+def strelka_germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    from .. import extras
+    d = out / "variants" / "germline" / s.sample
+    run = d / "strelka2"
+    final = d / f"{s.sample}.strelka2.germline.vcf.gz"
+    regions = _call_regions(r, cfg, d)
+    bcf = find("bcftools")
+    r.add(Task(f"strelka2_germline_{s.sample}", [final], inputs=[bam], cmds=[
+        *([regions[1]] if regions else []),
+        lambda: __import__("shutil").rmtree(run, ignore_errors=True),
+        extras.cmd("configureStrelkaGermlineWorkflow.py", "--bam", bam, "--referenceFasta", ref.fasta,
+                   "--runDir", run, *(["--exome"] if cfg.get("targets_bed") else []),
+                   *(["--callRegions", regions[0]] if regions else [])),
+        extras.cmd_python("strelka") + [extras.path(run / "runWorkflow.py"), "-m", "local", "-j", cfg["threads"]],
+        [bcf, "view", "-f", "PASS", "-Oz", "-o", final, run / "results" / "variants" / "variants.vcf.gz"],
+        [bcf, "index", "-t", "-f", final]]))
+    add_annotation(r, final, cfg, ref, out)
+
+
+def deepvariant(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    from .. import extras
+    d = out / "variants" / "germline" / s.sample
+    final = d / f"{s.sample}.deepvariant.vcf.gz"
+    model = "WGS" if s.assay == "WGS" else "WES"
+    regions = _call_regions(r, cfg, d)
+    r.add(Task(f"deepvariant_{s.sample}", [final], inputs=[bam], cmds=[
+        *([regions[1]] if regions else []),
+        lambda: d.mkdir(parents=True, exist_ok=True),
+        extras.deepvariant_cmd([ref.fasta.parent, bam.parent, d],
+                               "--model_type", model, "--ref", ref.fasta, "--reads", bam, "--output_vcf", final,
+                               "--num_shards", cfg["threads"], "--intermediate_results_dir", d / "dv_tmp",
+                               *(["--regions", regions[0]] if regions else [])),
+        [find("bcftools"), "index", "-t", "-f", final]]))
+    add_annotation(r, final, cfg, ref, out)

@@ -61,7 +61,8 @@ def to_linux(p) -> str:
     s = str(p)
     if len(s) > 1 and s[1] == ":":
         w = PureWindowsPath(s)
-        return "/mnt/" + w.drive[0].lower() + "/" + "/".join(w.parts[1:])
+        tail = "/" if s.endswith(("/", "\\")) else ""
+        return "/mnt/" + w.drive[0].lower() + "/" + "/".join(w.parts[1:]) + tail
     return s.replace("\\", "/")
 
 

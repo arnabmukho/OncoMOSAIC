@@ -100,14 +100,46 @@ def _run(cmd):
         raise RuntimeError(f"{cmd[0]} {cmd[1]} failed:\n{r.stderr[-4000:]}")
 
 
+def vep_gff(src: Path, dest: Path) -> Path:
+    """GENCODE GFF3 sorted, bgzipped and tabix-indexed, as Ensembl VEP's --gff option requires."""
+    if dest.exists() and Path(str(dest) + ".tbi").exists():
+        return dest
+    rows = []
+    with gzip.open(src, "rt") as fh:
+        for line in fh:
+            if not line.startswith("#"):
+                f = line.split("\t", 4)
+                rows.append((f[0], int(f[3]), line))
+    rows.sort(key=lambda x: (x[0], x[1]))
+    plain = dest.with_suffix("")
+    with open(plain, "w") as o:
+        o.writelines(r[2] for r in rows)
+    _run([find("bgzip"), "-f", str(plain)])
+    _run([find("tabix"), "-f", "-p", "gff", str(dest)])
+    return dest
+
+
+def run_vep(vcf: Path, out: Path, ref, cfg: dict) -> None:
+    from . import extras
+    gff = vep_gff(ref.gff3, ref.root / "core" / "gencode.vep.gff3.gz")
+    _run(extras.cmd("vep", "--input_file", vcf, "--output_file", out, "--vcf", "--compress_output", "bgzip",
+                    "--gff", gff, "--fasta", ref.fasta, "--symbol", "--hgvs", "--biotype", "--canonical",
+                    "--numbers", "--pick", "--pick_order", "canonical,biotype,rank,length", "--allele_number",
+                    "--fork", max(1, min(8, int(cfg.get("threads", 1)))), "--buffer_size", "2000",
+                    "--no_stats", "--force_overwrite"))
+
+
 def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
     bcf = find("bcftools")
-    gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
     tmp1 = out_vcf.with_suffix(".csq.vcf.gz")
-    _run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
-                    "-Oz", "-o", str(tmp0 := out_vcf.with_suffix(".csq0.vcf.gz")), str(vcf)])
-    sort_bcsq(tmp0, tmp1)
-    tmp0.unlink(missing_ok=True)
+    if cfg.get("annotation", {}).get("engine") == "vep":
+        run_vep(vcf, tmp1, ref, cfg)
+    else:
+        gff = gencode_to_csq_gff(ref.gff3, ref.root / "core" / "gencode.csq.gff3.gz")
+        _run([bcf, "csq", "-f", str(ref.fasta), "-g", str(gff), "-l", "-s", "-", "--force",
+              "-Oz", "-o", str(tmp0 := out_vcf.with_suffix(".csq0.vcf.gz")), str(vcf)])
+        sort_bcsq(tmp0, tmp1)
+        tmp0.unlink(missing_ok=True)
     _run([bcf, "index", "-t", "-f", str(tmp1)])
     cur = tmp1
     for key, cols in (("clinvar", "INFO/CLNSIG,INFO/CLNDN,INFO/CLNREVSTAT"),
@@ -137,13 +169,24 @@ def annotate_vcf(vcf: Path, out_vcf: Path, ref, cfg: dict) -> Path:
 def report(vcf: Path, tsv: Path, online: bool = False, cache: Path | None = None, max_online: int = 5000) -> Path:
     """Flatten an annotated VCF into a per-variant table (PASS records)."""
     bcf = find("bcftools")
-    fmt = "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%INFO/BCSQ\t%INFO/CLNSIG\t%INFO/CLNDN\t%INFO/gnomAD_AF[\t%SAMPLE=%GT:%AD:%DP]\n"
+    hdr = subprocess.run([bcf, "view", "-h", str(vcf)], capture_output=True, text=True, check=True).stdout
+    vep = "##INFO=<ID=CSQ" in hdr
+    tag = "CSQ" if vep else "BCSQ"
+    have = lambda t: f"##INFO=<ID={t}," in hdr
+    fields = [f"%INFO/{t}" if have(t) else "." for t in (tag, "CLNSIG", "CLNDN", "gnomAD_AF")]
+    fmt_keys = [k for k in ("GT", "AD", "DP") if f"##FORMAT=<ID={k}," in hdr] or ["GT"]
+    fmt = "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t" + "\t".join(fields) + "[\t%SAMPLE=" + ":".join(f"%{k}" for k in fmt_keys) + "]\n"
     q = subprocess.run([bcf, "query", "-f", fmt, "-i", 'FILTER="PASS" || FILTER="."', str(vcf)],
                        capture_output=True, text=True, check=True).stdout.splitlines()
+    vfields = hdr.split("##INFO=<ID=CSQ", 1)[1].split("Format: ", 1)[1].split('"', 1)[0].split("|") if vep else []
     rows = []
     for line in q:
         f = line.split("\t")
         csq = f[5].split(",")[0].split("|") if f[5] not in (".", "") else []
+        if vep and csq:
+            v = dict(zip(vfields, csq))
+            csq = [v.get("Consequence", ""), v.get("SYMBOL", ""), v.get("Feature", ""), v.get("BIOTYPE", ""), "",
+                   v.get("HGVSp", "").split(":")[-1], v.get("HGVSc", "").split(":")[-1]]
         rows.append({"chrom": f[0], "pos": f[1], "ref": f[2], "alt": f[3], "filter": f[4],
                      "consequence": csq[0] if csq else "", "gene": csq[1] if len(csq) > 1 else "",
                      "transcript": csq[2] if len(csq) > 2 else "", "aa_change": csq[5] if len(csq) > 5 else "",

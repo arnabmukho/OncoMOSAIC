@@ -29,9 +29,13 @@ OncoMOSAIC command line - example commands
    oncomosaic run samples.csv -o results --mode somatic --somatic-callers mutect2
    oncomosaic run samples.csv -o results --mode germline --germline-filter hard --no-bqsr
    oncomosaic run samples.csv -o results --min-vaf 0.02 --tumor-only
+   oncomosaic run samples.csv -o results --somatic-callers mutect2,varscan2,strelka2   # consensus of 3
+   oncomosaic run samples.csv -o results --germline-callers haplotypecaller,deepvariant
+   oncomosaic run samples.csv -o results --annotation-engine vep --oncoplot-top 30     # VEP + MAF + oncoplot
 
  RNA-seq
    oncomosaic run rna.csv -o results --strandedness reverse
+   oncomosaic run rna.csv -o results --aligner star                                   # STAR 2-pass
    oncomosaic run rna.csv -o results --deg-methods deseq2,edger,limma --deg-reference normal --fdr 0.05 --lfc 1
 
  Methylation (450K / EPIC / EPICv2)

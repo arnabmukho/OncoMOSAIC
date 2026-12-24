@@ -22,15 +22,29 @@ def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     th, st = cfg["threads"], find("samtools")
     bam = d / f"{s.sample}.bam"
     b = plan(cfg)
-    reads = ["-1", t1, "-2", t2] if t2 else ["-U", t1]
-    # HISAT2 streams into sort (no SAM on disk). --reorder keeps output order equal to input
-    # order => thread-independent; --mm memory-maps the index on low-RAM machines (same result).
-    r.add(Task(f"hisat2_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p], cmds=[
-        Pipe([[find("hisat2"), "-p", th, *(["--mm"] if b.hisat2_mmap else []), "--reorder", "--seed", cfg["seed"],
-               "--no-unal", "--rg-id", s.sample, "--rg", f"SM:{s.sample}", "-x", ref.hisat2_index, *reads,
-               "--summary-file", d / "hisat2.summary.txt"],
-              [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", d / "tmp", "-o", bam, "-"]]),
-        [st, "index", bam]]))
+    if cfg["rna"].get("aligner") == "star":
+        from .. import extras
+        idx = star_index(r, cfg, ref)
+        # STAR streams unsorted BAM in input order into sort (no SAM on disk). Runs natively on Linux
+        # and inside OncoMOSAIC's WSL2 image on Windows (same binary => same alignments).
+        r.add(Task(f"star_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p] + [idx / "SA"], cmds=[
+            Pipe([extras.cmd("STAR", "--runThreadN", th, "--genomeDir", idx, "--readFilesIn", t1,
+                             *([t2] if t2 else []), "--outSAMtype", "BAM", "Unsorted", "--outStd", "BAM_Unsorted",
+                             "--outSAMorder", "PairedKeepInputOrder", "--outSAMattrRGline", f"ID:{s.sample}",
+                             f"SM:{s.sample}", "--outSAMunmapped", "None", "--twopassMode", cfg["rna"].get("star_twopass", "Basic"),
+                             "--runRNGseed", cfg["seed"], "--outFileNamePrefix", f"{d}/"),
+                  [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", d / "tmp", "-o", bam, "-"]]),
+            [st, "index", bam]]))
+    else:
+        reads = ["-1", t1, "-2", t2] if t2 else ["-U", t1]
+        # HISAT2 streams into sort (no SAM on disk). --reorder keeps output order equal to input
+        # order => thread-independent; --mm memory-maps the index on low-RAM machines (same result).
+        r.add(Task(f"hisat2_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p], cmds=[
+            Pipe([[find("hisat2"), "-p", th, *(["--mm"] if b.hisat2_mmap else []), "--reorder", "--seed", cfg["seed"],
+                   "--no-unal", "--rg-id", s.sample, "--rg", f"SM:{s.sample}", "-x", ref.hisat2_index, *reads,
+                   "--summary-file", d / "hisat2.summary.txt"],
+                  [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", d / "tmp", "-o", bam, "-"]]),
+            [st, "index", bam]]))
     counts = d / f"{s.sample}.counts.tsv"
     rc = cfg["rna"]
     r.add(Task(f"counts_{s.sample}", [counts], inputs=[bam], cmds=[
@@ -205,3 +219,33 @@ def add_deg(r: Runner, samples: list, cfg: dict, counts: Path, d: Path) -> None:
         write_design,
         [*rscript(script), counts, design, d, ",".join(g["methods"]), g["reference_group"], g["fdr"],
          g["min_abs_log2fc"], g["min_count"], g["top_heatmap"], g["no_replicate_bcv"], cfg["seed"]]]))
+
+
+def star_index(r: Runner, cfg: dict, ref: Reference) -> Path:
+    """GRCh38 + GENCODE STAR index, built once on this computer (too large to download: ~30 GB).
+    A sparse suffix array (--genomeSAsparseD) is chosen from the RAM budget; alignments are the same,
+    only speed differs."""
+    from .. import extras
+    idx = ref.root / "star" / "GRCh38_gencode"
+    if any(t.name == "star_index" for t in r.tasks):
+        return idx
+    ram = plan(cfg).ram_gb
+    sparse = 1 if ram >= 40 else 2 if ram >= 24 else 3
+    import gzip, shutil
+    fa, gtf = idx / "genome.fa", idx / "genes.gtf"
+
+    def unpack():
+        idx.mkdir(parents=True, exist_ok=True)
+        for src, dst in ((ref.fasta, fa), (ref.gtf, gtf)):
+            op = gzip.open if str(src).endswith(".gz") else open
+            with op(src, "rb") as i, open(dst, "wb") as o:
+                shutil.copyfileobj(i, o, 1 << 22)
+
+    r.add(Task("star_index", [idx / "SA"], temp=[], cmds=[
+        unpack,
+        extras.cmd("STAR", "--runMode", "genomeGenerate", "--runThreadN", cfg["threads"], "--genomeDir", idx,
+                   "--genomeFastaFiles", fa, "--sjdbGTFfile", gtf, "--sjdbOverhang", cfg["rna"].get("star_overhang", 100),
+                   "--genomeSAsparseD", sparse, "--limitGenomeGenerateRAM", int(ram * 0.9 * 2**30),
+                   "--outFileNamePrefix", f"{idx}/"),
+        lambda: (fa.unlink(missing_ok=True), gtf.unlink(missing_ok=True))]))
+    return idx

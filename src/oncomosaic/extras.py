@@ -1,0 +1,92 @@
+"""Linux-only tools (STAR, Strelka2, DeepVariant, VEP) from the 'extras' engine.
+
+Linux: a relocatable folder of conda-packed environments, downloaded on first use and run natively.
+Windows: the same environments inside OncoMOSAIC's private WSL2 image, called through wsl.exe with
+paths translated. Same binaries on both, so results match."""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from . import runtime, wsl
+
+ENVS = {"STAR": "main", "vep": "main", "configureStrelkaSomaticWorkflow.py": "strelka",
+        "configureStrelkaGermlineWorkflow.py": "strelka"}
+DV_IMAGE = "google/deepvariant:1.6.1"
+TOOLS_FOR = {"star": "STAR", "strelka2": "configureStrelkaSomaticWorkflow.py", "deepvariant": "run_deepvariant",
+             "vep": "vep"}
+WSL_ROOT = "/opt/extras"
+
+
+def wanted(cfg: dict, assays: set) -> bool:
+    dna = assays & {"WES", "WGS", "TARGETED"}
+    return bool(("RNA" in assays and cfg["rna"].get("aligner") == "star")
+                or (dna and "strelka2" in cfg["dna"]["somatic"]["callers"])
+                or (dna and "strelka2" in cfg["dna"]["germline"].get("callers", []))
+                or (dna and cfg.get("annotation", {}).get("engine") == "vep"))
+
+
+def container_runtime() -> str | None:
+    """apptainer / singularity (HPC) or docker (desktops), for DeepVariant's official image."""
+    import shutil
+    for exe in ("apptainer", "singularity", "docker"):
+        if shutil.which(exe):
+            return exe
+    return None
+
+
+def deepvariant_cmd(mounts: list, *args) -> list:
+    """run_deepvariant from the official image; every folder in 'mounts' is bound at the same path."""
+    rt = container_runtime()
+    if rt is None:
+        raise RuntimeError("DeepVariant needs Apptainer/Singularity (HPC) or Docker. Install one, or choose "
+                           "HaplotypeCaller / Strelka2 for germline calling.")
+    dirs = sorted({str(Path(m).resolve()) for m in mounts})
+    if rt == "docker":
+        binds = []
+        for d in dirs:
+            binds += ["-v", f"{d}:{wsl.to_linux(d) if wsl.is_windows() else d}"]
+        conv = [wsl.to_linux(a) if wsl.is_windows() and isinstance(a, (str, os.PathLike)) and ":" in str(a)[1:3]
+                else str(a) for a in args]
+        uid = [] if wsl.is_windows() else ["-u", f"{os.getuid()}:{os.getgid()}"]
+        return ["docker", "run", "--rm", *uid, *binds, DV_IMAGE, "/opt/deepvariant/bin/run_deepvariant", *conv]
+    binds = sum((["-B", d] for d in dirs), [])
+    return [rt, "exec", *binds, f"docker://{DV_IMAGE}", "/opt/deepvariant/bin/run_deepvariant", *map(str, args)]
+
+
+def root() -> Path:
+    return runtime.root() / "extras-linux-x64"
+
+
+def ensure(progress=None) -> None:
+    if wsl.is_windows():
+        from .config import data_home
+        wsl.ensure(data_home())
+        return
+    d = runtime.ensure_named("extras-linux-x64", progress)
+    stamp = d / ".unpacked"
+    if not stamp.exists():                       # conda-pack: fix prefixes once after extraction
+        for env in ("main", "strelka"):
+            up = d / env / "bin" / "conda-unpack"
+            if up.exists():
+                subprocess.run([str(up)], check=True, cwd=d / env)
+        stamp.write_text("ok")
+
+
+def cmd(tool: str, *args) -> list:
+    env = ENVS[tool]
+    if wsl.is_windows():
+        return wsl.wrap([f"{WSL_ROOT}/{env}/bin/{tool}", *args])
+    return [str(root() / env / "bin" / tool), *args]
+
+
+def path(p) -> str:
+    """A path as the extras tools see it (WSL path on Windows)."""
+    return wsl.to_linux(p) if wsl.is_windows() else str(p)
+
+
+def cmd_python(env: str) -> list:
+    if wsl.is_windows():
+        return ["wsl.exe", "-d", wsl.DISTRO, "--", f"{WSL_ROOT}/{env}/bin/python"]
+    return [str(root() / env / "bin" / "python")]

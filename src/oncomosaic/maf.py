@@ -81,9 +81,15 @@ def _open(p: Path):
     return gzip.open(p, "rt") if str(p).endswith(".gz") else open(p)
 
 
-def _ad(fmt: dict) -> tuple[int, int, int]:
-    """(depth, ref, alt) from AD/DP (GATK, Strelka) or RD/AD (VarScan)."""
+def _ad(fmt: dict, ref: str = "", alt: str = "") -> tuple[int, int, int]:
+    """(depth, ref, alt) from AD/DP (GATK, DeepVariant), RD/AD (VarScan) or tier-1 counts (Strelka2)."""
     try:
+        if f"{ref}U" in fmt and f"{alt}U" in fmt and len(ref) == len(alt) == 1:      # Strelka2 SNV
+            r, a = int(fmt[f"{ref}U"].split(",")[0]), int(fmt[f"{alt}U"].split(",")[0])
+            return int(fmt.get("DP", r + a)), r, a
+        if "TAR" in fmt and "TIR" in fmt:                                            # Strelka2 indel
+            r, a = int(fmt["TAR"].split(",")[0]), int(fmt["TIR"].split(",")[0])
+            return int(fmt.get("DP", r + a)), r, a
         if "AD" in fmt and "," in fmt["AD"]:
             ad = [int(x) for x in fmt["AD"].split(",") if x != "."]
             r, a = ad[0], sum(ad[1:])
@@ -139,8 +145,8 @@ def vcf_to_maf(vcf: Path, maf: Path, tumor: str, normal: str | None, caller: str
                     short = hgvsp_short(aa)
                     if "frameshift" in cons and short:
                         short = re.sub(r"(\d+).*$", r"\1fs", short)
-                td, tr, ta = _ad(sample(ti))
-                nd, nr, na = _ad(sample(ni)) if ni is not None else (0, 0, 0)
+                td, tr, ta = _ad(sample(ti), f[3], alt)
+                nd, nr, na = _ad(sample(ni), f[3], alt) if ni is not None else (0, 0, 0)
                 rows.append({
                     "Hugo_Symbol": gene or "Unknown", "Entrez_Gene_Id": "0", "Center": "OncoMOSAIC",
                     "NCBI_Build": "GRCh38", "Chromosome": f[0], "Start_Position": s, "End_Position": e,
