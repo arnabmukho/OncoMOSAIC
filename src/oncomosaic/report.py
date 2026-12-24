@@ -75,7 +75,7 @@ def build(out: Path, sheet, cfg: dict) -> Path:
     rows = [[s.sample, s.patient, s.type, s.assay, s.group] for s in sheet.samples]
     parts.append(_table(["Sample", "Patient", "Type", "Assay", "Group"], rows))
     assays = sorted({s.assay for s in sheet.samples})
-    parts.append("<div>" + "".join(f"<span class='pill {pill(a)}'>{a}</span>" for a in assays) + "</div>")
+    parts.append("<div>" + " &nbsp;".join(f"<span class='pill {pill(a)}'>&nbsp;{a}&nbsp;</span>" for a in assays) + "</div>")
 
     # read QC
     qc = []

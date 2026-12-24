@@ -7,11 +7,15 @@ with identical results on Linux and Windows.
 
 | Assay | Input | Output |
 |---|---|---|
-| WES / WGS / targeted panel (optional BED) | FASTQ | QC reports, analysis-ready BAM, germline VCF, somatic VCF (Mutect2, VarScan2, consensus), annotated variant tables |
-| Total RNA-seq (paired or single end) | FASTQ | QC, BAM, gene raw counts, TPM, FPKM (GENCODE gene IDs), cohort matrices |
+| WES / WGS / targeted panel (optional BED) | FASTQ | QC reports, analysis-ready BAM, germline VCF (HaplotypeCaller, DeepVariant, Strelka2), somatic VCF (Mutect2, VarScan2, Strelka2, consensus), VEP or bcftools-csq annotation, MAF, oncoplot, lollipops, Ti/Tv, VAF, TMB, TCGA comparison |
+| Total RNA-seq (paired or single end) | FASTQ | QC, BAM (HISAT2 or STAR), gene raw counts, TPM, FPKM, cohort matrices, differential expression (DESeq2, edgeR, limma-voom) with volcano, MA, PCA and heatmaps |
 | Illumina 450K / EPIC / EPICv2 | IDAT | sample QC, beta values, M values (GRCh38 probe coordinates) |
 
 Reference: **GRCh38** (GENCODE primary assembly) with **GENCODE v50** annotation only.
+
+Every run ends with an HTML report, and the app's **Results** page opens every output in place: plots,
+DEG and mutation tables, MAF, VCF, FASTQ reads, BAM regions (coverage and reads), reports and the exact
+commands of each step.
 
 <p align="center"><img src="docs/screenshots/samples.png" width="49%" alt="Samples"> <img src="docs/screenshots/analysis.png" width="49%" alt="Analysis options"></p>
 <p align="center"><img src="docs/screenshots/run.png" width="49%" alt="Live pipeline map"> <img src="docs/screenshots/reference.png" width="49%" alt="Reference data"></p>
@@ -115,11 +119,17 @@ temporary files on node-local disk. The desktop installers include the same `onc
 |---|---|
 | QC / trimming | FastQC 0.12.1, fastp 0.24.0 |
 | DNA alignment | BWA-MEM 0.7.18 (`-K` fixed), samtools 1.21 fixmate/sort/markdup, GATK 4.6.1.0 BQSR |
-| Germline | GATK HaplotypeCaller, SNP/indel hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum) |
-| Somatic | GATK Mutect2 with gnomAD germline resource, panel of normals, contamination and read-orientation models, FilterMutectCalls; VarScan2 2.4.6; consensus of ≥2 callers |
-| Annotation | bcftools 1.21 `csq` with GENCODE v50 (offline), ClinVar, gnomAD AF; optional MyVariant.info (rsID, CADD, COSMIC) for final variants only |
-| RNA | HISAT2 2.2.1 (`--reorder`), automatic strandedness detection, featureCounts 2.0.8 (Subread), TPM/FPKM from union-exon gene length |
+| Germline | GATK HaplotypeCaller with SNP/indel hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum); optional DeepVariant 1.6.1 (official container) and Strelka2 2.9.10 |
+| Somatic | GATK Mutect2 with gnomAD germline resource, panel of normals, contamination and read-orientation models, FilterMutectCalls; VarScan2 2.4.6; optional Strelka2 2.9.10; consensus of ≥2 callers |
+| Annotation | bcftools 1.21 `csq` (built in) or Ensembl VEP 113 with the GENCODE v50 GFF3 (no 25 GB cache); ClinVar, gnomAD AF; optional MyVariant.info (rsID, CADD, COSMIC) |
+| Mutations | MAF (GDC column layout) per tumor and per cohort; maftools: oncoplot, MAF summary, Ti/Tv, lollipops, VAF, somatic interactions, TMB, TCGA comparison, oncogenic pathways, drug–gene interactions |
+| RNA | HISAT2 2.2.1 (`--reorder`) or STAR 2.7.11b two-pass, automatic strandedness detection, featureCounts 2.0.8, TPM/FPKM from union-exon gene length |
+| Differential expression | DESeq2, edgeR (quasi-likelihood; exact test with fixed BCV when a group has one sample), limma-voom; groups from the samplesheet `condition` column, else tumor vs normal |
 | Methylation | R 4.4.2 / Bioconductor 3.20 minfi (Noob, Funnorm, quantile, SWAN), detection-P QC, GRCh38 Infinium manifests and probe masks |
+
+Strelka2, STAR and VEP are Linux programs. On Linux they run natively; on Windows the installer can
+enable WSL2 and OncoMOSAIC runs the same binaries inside its own private WSL2 image, so results match.
+They download once, only when selected.
 
 ## Low-spec machines
 
