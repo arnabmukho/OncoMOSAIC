@@ -20,7 +20,16 @@ png2 <- function(f, w = 2200, h = 1500) png(file.path(out, f), width = w, height
 safe <- function(name, expr) tryCatch({ expr; note("%s: ok", name) },
                                       error = function(e) { try(dev.off(), silent = TRUE); note("%s: skipped (%s)", name, conditionMessage(e)) })
 
-m <- read.maf(maf_f, verbose = FALSE)
+# A valid outcome (small panel, quiet tumour): no coding mutation to plot. Report it and exit cleanly.
+m <- tryCatch(read.maf(maf_f, verbose = FALSE), error = function(e) {
+  if (!grepl("non-synonymous", conditionMessage(e))) stop(e)
+  d <- tryCatch(read.delim(maf_f, comment.char = "#", quote = ""), error = function(e2) data.frame())
+  note("samples: %d; variants: %d (none non-synonymous)", length(unique(d$Tumor_Sample_Barcode)), nrow(d))
+  note("no non-synonymous somatic mutations: oncoplot and mutation plots skipped")
+  if (nrow(d)) wtab(as.data.frame(table(Variant_Classification = d$Variant_Classification)),
+                    file.path(out, "variant_classes.tsv"))
+  wlines(log, file.path(out, "SUMMARY.txt")); quit(save = "no", status = 0)
+})
 nsamp <- as.numeric(m@summary[ID == "Samples", summary])
 note("samples: %d; variants (non-synonymous): %d", nsamp, nrow(m@data))
 wtab(getGeneSummary(m), file.path(out, "gene_summary.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
