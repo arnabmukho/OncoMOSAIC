@@ -69,7 +69,7 @@ class Reference:
                     packs.append(p)
         return packs
 
-    def install(self, packs: list[str], progress=None, workers: int = 4) -> None:
+    def install(self, packs: list[str], progress=None, workers: int = 4, extract_cmd=None) -> None:
         for pack in packs:
             if self.installed(pack):
                 continue
@@ -77,12 +77,12 @@ class Reference:
             log.info("installing reference pack '%s' (%.1f GB)", pack,
                      sum(f["size"] for f in m["files"] if not f["name"].startswith("manifest")) / 2**30)
             if m["kind"] == "tar-parts":
-                self._install_tar(pack, m, progress)
+                self._install_tar(pack, m, progress, extract_cmd)
             else:
                 self._install_known_sites(m, progress, workers)
             (self.root / f".{pack}.installed").write_text("ok\n")
 
-    def _install_tar(self, pack: str, m: dict, progress) -> None:
+    def _install_tar(self, pack: str, m: dict, progress, extract_cmd=None) -> None:
         parts = [f for f in m["files"] if ".tar.part" in f["name"]]
         dest_dir = self.root / pack
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -107,6 +107,22 @@ class Reference:
                         return n
                     s.fh.close(); s.path.unlink(); s.fh = None; s.i += 1
 
+        if extract_cmd:                 # e.g. Linux tar inside WSL: keeps symlinks and permissions
+            import shutil
+            import subprocess
+            errlog = dest_dir.parent / f".{pack}.unpack.log"
+            with errlog.open("wb") as err:          # a file, not a pipe: tar warnings can never block
+                p = subprocess.Popen(extract_cmd(dest_dir), stdin=subprocess.PIPE, stderr=err,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                try:
+                    shutil.copyfileobj(io.BufferedReader(PartStream(), 1 << 20), p.stdin, 1 << 20)
+                finally:
+                    p.stdin.close()
+                rc = p.wait()
+            if rc != 0:
+                raise RuntimeError(f"unpacking '{pack}' failed: " + errlog.read_text("utf-8", "ignore")[-500:])
+            errlog.unlink(missing_ok=True)
+            return
         with tarfile.open(fileobj=io.BufferedReader(PartStream(), 1 << 20), mode="r|") as tf:
             tf.extractall(dest_dir, filter="data")
 

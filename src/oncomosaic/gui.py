@@ -6,13 +6,12 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 from importlib import resources
 from pathlib import Path
 
 import psutil
 import yaml
-from PySide6.QtCore import QProcess, QSize, Qt, Signal
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -438,8 +437,12 @@ class Main(QMainWindow):
 
     def try_example(self):
         from . import example
+        base = QFileDialog.getExistingDirectory(self, "Where should the example data go? (about 200 MB)",
+                                                str(Path(self.outdir.text()).parent))
+        if not base:
+            return
         try:
-            sheet = example.prepare()
+            sheet = example.prepare(Path(base) / "OncoMOSAIC_example")
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Example data", f"Could not prepare the example data:\n{e}")
             return
@@ -481,7 +484,9 @@ class Main(QMainWindow):
             self.write_sheet(p); self.sheet_path.setText(p)
 
     def current_sheet(self):
-        p = self.sheet_path.text().strip() or str(Path(tempfile.gettempdir()) / "oncomosaic_samplesheet.csv")
+        if not self.sheet_path.text().strip():
+            out = Path(self.outdir.text()); out.mkdir(parents=True, exist_ok=True)
+        p = self.sheet_path.text().strip() or str(Path(self.outdir.text()) / "samplesheet.csv")
         self.write_sheet(p)
         return p
 
@@ -505,7 +510,7 @@ class Main(QMainWindow):
         grid = ResponsiveGrid(); v.addWidget(grid)
 
         f, l = card("General", NORMAL)
-        self.outdir = QLineEdit(str(Path.home() / "OncoMOSAIC_results"))
+        self.outdir = QLineEdit(str(default_results()))
         l.addWidget(row("Results folder", self._with_browse(self.outdir, True)))
         self.threads = QSpinBox(); self.threads.setRange(1, 256); self.threads.setValue(c["threads"])
         self.memory = QSpinBox(); self.memory.setRange(2, 2048); self.memory.setValue(c["max_memory_gb"]); self.memory.setSuffix(" GB")
@@ -542,8 +547,9 @@ class Main(QMainWindow):
                           "ᶜ DeepVariant runs from Google's official container (Apptainer, Singularity or Docker).", "hint", True))
         if sys.platform.startswith("win"):
             self.wsl_btn = QPushButton("Set up WSL2 for Linux tools")
-            self.wsl_btn.setToolTip("Enables WSL2 (asks for administrator rights) and prepares STAR, Strelka2 and VEP now, "
-                                    "instead of on the first run that needs them")
+            self.wsl_btn.setToolTip("Uses your existing WSL Linux (Ubuntu, Debian, ...) if you have one, and only "
+                                    "unpacks STAR, Strelka2 and VEP into the data folder. Without WSL2, Windows asks "
+                                    "for administrator rights to turn it on.")
             self.wsl_btn.clicked.connect(lambda: self._launch(["setup", "--wsl"]))
             l.addWidget(self.wsl_btn, 0, Qt.AlignLeft)
         self.online = Toggle("Online rsID · CADD · COSMIC"); self.online.setToolTip("Looks up final variants on MyVariant.info; needs internet"); l.addWidget(self.online)
@@ -714,6 +720,10 @@ class Main(QMainWindow):
         self.pmap.reset(lanes, smap)
         self.proc = QProcess(self); self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read); self.proc.finished.connect(self._done)
+        env = QProcessEnvironment.systemEnvironment()
+        if args and args[0] in ("setup", "reference"):
+            env.insert("ONCOMOSAIC_HOME", str(self.data_folder()))
+        self.proc.setProcessEnvironment(env)
         cmd = cli_command() + args
         self.proc.start(cmd[0], cmd[1:])
         self.status.setText("Running…")
@@ -721,6 +731,11 @@ class Main(QMainWindow):
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(False)
         self.go(page)
+
+    def data_folder(self) -> Path:
+        from .config import home_for
+        d = self.datadir.text().strip() if hasattr(self, "datadir") else ""
+        return Path(d) if d else home_for(Path(self.outdir.text()))
 
     def start(self, dry=False):
         if not self.validate(quiet=True):
@@ -731,7 +746,9 @@ class Main(QMainWindow):
         sheet = out / "samplesheet.csv"; self.write_sheet(str(sheet))
         if not self.sheet_path.text().strip():
             self.sheet_path.setText(str(sheet))
-        args = ["run", self.sheet_path.text(), "-o", str(out), "-c", str(cfgfile), "--reference", self.refdir.text()]
+        args = ["run", self.sheet_path.text(), "-o", str(out), "-c", str(cfgfile)]
+        if self.datadir.text().strip():
+            args += ["--data-dir", self.datadir.text().strip()]
         self._launch(args + (["--dry-run"] if dry else []))
         if dry:
             self.log_btn.setChecked(True)          # the preview is the log: show it
@@ -784,8 +801,14 @@ class Main(QMainWindow):
                                            "downloaded, once, and every file is checked against a checksum. "
                                            "Panel and exome runs with a BED file fetch only their target regions.")
         f, l = card("Location", NORMAL)
-        self.refdir = QLineEdit(str(Reference(self.cfg).root))
-        l.addWidget(row("Reference folder", self._with_browse(self.refdir, True)))
+        from . import settings
+        self.datadir = QLineEdit(settings.get("data_dir", "") or "")
+        self.datadir.setPlaceholderText("Automatic: on the same drive as the results folder")
+        self.datadir.editingFinished.connect(lambda: settings.put("data_dir", self.datadir.text().strip()))
+        l.addWidget(row("Data folder", self._with_browse(self.datadir, True)))
+        l.addWidget(label("Reference genome, analysis engines and Linux tools are kept here, once, and shared by "
+                          "every run. Temporary files always stay inside each results folder. Leave it empty to "
+                          "keep everything on the drive you choose for the results.", "hint", True))
         v.addWidget(f)
         packs = [("core", "Genome FASTA and GENCODE annotation", "~1 GB", "DNA · RNA", DNA),
                  ("bwa", "BWA-MEM alignment index", "~5 GB", "DNA", DNA),
@@ -809,7 +832,29 @@ class Main(QMainWindow):
     def install_ref(self):
         packs = [k for k, b in self.pack_boxes.items() if b.isChecked()]
         if packs:
-            self._launch(["reference", "--dir", self.refdir.text(), "--packs", ",".join(packs)])
+            self._launch(["reference", "--packs", ",".join(packs)])
+
+
+def default_results() -> Path:
+    """Windows: the fixed drive with the most free space (not automatically C:)."""
+    home = Path.home() / "OncoMOSAIC_results"
+    if not sys.platform.startswith("win"):
+        return home
+    import shutil
+    import string
+    best, free = home, shutil.disk_usage(home.anchor).free
+    for letter in string.ascii_uppercase[2:]:
+        root = Path(f"{letter}:\\")
+        try:
+            import ctypes
+            if ctypes.windll.kernel32.GetDriveTypeW(str(root)) != 3:      # fixed disks only
+                continue
+            f = shutil.disk_usage(root).free
+        except OSError:
+            continue
+        if f > free * 1.2:
+            best, free = root / "OncoMOSAIC_results", f
+    return best
 
 
 def main():

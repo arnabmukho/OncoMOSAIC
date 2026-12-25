@@ -6,7 +6,7 @@ from pathlib import Path
 from ..reference import Reference
 from ..runner import Pipe, Runner, Task
 from ..resources import plan
-from ..tools import find, java_jar
+from ..tools import find, java_jar, sort_tmp
 from . import preprocess
 from .. import annotate, vcfutil
 
@@ -14,7 +14,7 @@ from .. import annotate, vcfutil
 def gatk(cfg: dict, *args) -> list:
     mem = plan(cfg).java_heap_gb
     jar = java_jar("gatk-package-local.jar")
-    return [jar[0], f"-Xmx{mem}g", *jar[1:], *args]
+    return [jar[0], f"-Xmx{mem}g", *jar[1:], *args]      # temp: -Djava.io.tmpdir (GATK and Picard default)
 
 
 def intervals(cfg: dict) -> list:
@@ -226,7 +226,7 @@ def strelka_somatic(r: Runner, pid: str, tbam: Path, nbam: Path, cfg: dict, ref:
         conf,
         extras.cmd_python("strelka") + [extras.path(run / "runWorkflow.py"), "-m", "local", "-j", cfg["threads"]],
         [bcf, "concat", "-a", "-Oz", "-o", d / "strelka2.concat.vcf.gz", snv, ind],
-        [bcf, "sort", "-Oz", "-o", final, d / "strelka2.concat.vcf.gz"],
+        [bcf, "sort", "-T", sort_tmp(), "-Oz", "-o", final, d / "strelka2.concat.vcf.gz"],
         [bcf, "index", "-t", "-f", final],
         lambda: (d / "strelka2.concat.vcf.gz").unlink(missing_ok=True)]))
     return final

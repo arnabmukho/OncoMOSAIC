@@ -24,7 +24,7 @@ Name: "{autodesktop}\OncoMOSAIC"; Filename: "{app}\OncoMOSAIC.exe"; Tasks: deskt
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"
 Name: addpath; Description: "Add oncomosaic-cli to PATH"
-Name: wsl; Description: "Enable WSL2 for the Linux-only tools (Strelka2, DeepVariant, STAR). Needs administrator rights and may ask for a restart."; Check: WslTaskAvailable
+Name: wsl; Description: "Turn on WSL2 now for the optional Linux-only tools (STAR, Strelka2, VEP). Needs administrator rights and may ask for a restart. Not needed for the standard pipeline; if you already use WSL, your existing Linux is used."; Flags: unchecked; Check: WslTaskAvailable
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addpath; Check: NeedsAddPath(ExpandConstant('{app}'))
 [Code]

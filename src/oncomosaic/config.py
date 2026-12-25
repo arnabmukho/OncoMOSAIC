@@ -42,13 +42,80 @@ def free_space_gb(path: Path) -> float:
     return psutil.disk_usage(str(path)).free / 2**30
 
 
-def data_home() -> Path:
-    """Where reference packs and engines live. On HPC point ONCOMOSAIC_HOME at a shared project
-    folder so a whole lab uses one read-only copy (install once with 'oncomosaic setup --all')."""
-    if os.environ.get("ONCOMOSAIC_HOME"):
-        return Path(os.environ["ONCOMOSAIC_HOME"])
+def default_home() -> Path:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
     return base / "OncoMOSAIC"
+
+
+def data_home() -> Path:
+    """Where reference packs, analysis engines and Linux tools live.
+
+    Order: $ONCOMOSAIC_HOME (set per run from --data-dir or the automatic choice below; on HPC a
+    shared project folder) > the folder saved with 'oncomosaic setup --data-dir' or in the app >
+    the per-user default."""
+    if os.environ.get("ONCOMOSAIC_HOME"):
+        return Path(os.environ["ONCOMOSAIC_HOME"])
+    from . import settings
+    saved = settings.get("data_dir")
+    return Path(saved) if saved else default_home()
+
+
+def explicit_home() -> bool:
+    from . import settings
+    return bool(os.environ.get("ONCOMOSAIC_HOME") or settings.get("data_dir"))
+
+
+def _volume(p: Path):
+    p = Path(p).resolve()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    if os.name == "nt":
+        return (p.drive or str(p)[:2]).upper()
+    return os.stat(p).st_dev
+
+
+def _mount_root(p: Path) -> Path:
+    p = Path(p).resolve()
+    if os.name == "nt":
+        return Path(p.anchor)
+    dev = os.stat(p).st_dev
+    while p != p.parent and os.stat(p.parent).st_dev == dev:
+        p = p.parent
+    return p
+
+
+def _writable(d: Path) -> bool:
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / ".write_test"
+        probe.write_text("ok"); probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def home_for(results: Path) -> Path:
+    """No data folder chosen: keep reference, engines and tools on the same drive as the results,
+    so a user who picks another drive never has C: (or a small /home) filled behind their back."""
+    default = default_home()
+    results = Path(results).resolve()
+    results.mkdir(parents=True, exist_ok=True)
+    if _volume(results) == _volume(default):
+        return default
+    for cand in (_mount_root(results) / "OncoMOSAIC_data", results.parent / "OncoMOSAIC_data"):
+        if _writable(cand):
+            return cand
+    return default
+
+
+def use_scratch(tmp: Path) -> None:
+    """Send every temporary file (Python, Java, R, samtools, bcftools, GATK) to `tmp`."""
+    import tempfile
+    tmp = Path(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    for k in ("ONCOMOSAIC_TMP", "TMPDIR", "TMP", "TEMP"):
+        os.environ[k] = str(tmp)
+    tempfile.tempdir = str(tmp)
 
 
 def set_path(cfg: dict, dotted: str, value: str) -> None:

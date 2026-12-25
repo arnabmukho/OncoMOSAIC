@@ -1,8 +1,9 @@
 """Linux-only tools (STAR, Strelka2, DeepVariant, VEP) from the 'extras' engine.
 
 Linux: a relocatable folder of conda-packed environments, downloaded on first use and run natively.
-Windows: the same environments inside OncoMOSAIC's private WSL2 image, called through wsl.exe with
-paths translated. Same binaries on both, so results match."""
+Windows: the same folder, unpacked into the data folder and run inside the user's existing WSL
+distribution (or OncoMOSAIC's private image when there is none), called through wsl.exe with paths
+translated. Same binaries on both, so results match."""
 from __future__ import annotations
 
 import os
@@ -16,7 +17,6 @@ ENVS = {"STAR": "main", "vep": "main", "configureStrelkaSomaticWorkflow.py": "st
 DV_IMAGE = "google/deepvariant:1.6.1"
 TOOLS_FOR = {"star": "STAR", "strelka2": "configureStrelkaSomaticWorkflow.py", "deepvariant": "run_deepvariant",
              "vep": "vep"}
-WSL_ROOT = "/opt/extras"
 TAG = "extras-1"          # built and published once by .github/workflows/extras.yml (version-independent)
 
 
@@ -61,21 +61,23 @@ def root() -> Path:
     return data_home() / "runtime" / TAG / "extras-linux-x64"
 
 
-def install(name: str, progress=None) -> Path:
+def install(name: str, progress=None, extract_cmd=None) -> Path:
     """Download a pack published under the extras tag (resumable, checksummed)."""
     from .config import data_home
     from .reference import Reference
     base = data_home() / "runtime" / TAG
+    marker = base / f".{name}.installed"
+    if marker.exists() and not any((base / name).glob("*")):
+        marker.unlink()                                  # emptied on purpose (e.g. image already imported)
     cfg = {"reference": {"bundle_release_tag": TAG, "packs": {}, "known_sites": {}}}
-    Reference(cfg, base).install([name], progress)      # no-op when already installed
+    Reference(cfg, base).install([name], progress, extract_cmd=extract_cmd)   # no-op when installed
     return base / name
 
 
-def ensure(progress=None) -> None:
+def ensure(progress=None) -> str:
     if wsl.is_windows():
         from .config import data_home
-        wsl.ensure(data_home())
-        return
+        return wsl.ensure(data_home())
     d = install("extras-linux-x64", progress)
     stamp = d / ".unpacked"
     if not stamp.exists():                       # conda-pack: fix prefixes once after extraction
@@ -84,14 +86,16 @@ def ensure(progress=None) -> None:
             if up.exists():
                 subprocess.run([str(d / "main" / "bin" / "python"), str(up)], check=True, cwd=d / env)  # Python 3 from main (strelka env is Python 2)
         stamp.write_text("ok")
+    return f"native Linux (tools in {d})"
 
 
 def _with_env(env: str, argv: list) -> list:
     """Run with the environment's bin/ first on PATH, so `#!/usr/bin/env perl|python` scripts
     (VEP, Strelka2's workflow) use the bundled interpreter instead of the host's."""
     if wsl.is_windows():
-        b = f"{WSL_ROOT}/{env}/bin"
-        return wsl.wrap(["/usr/bin/env", f"PATH={b}:/usr/local/bin:/usr/bin:/bin", *argv])
+        b = f"{wsl.active()[1]}/{env}/bin"
+        tmp = [f"TMPDIR={wsl.to_linux(os.environ['ONCOMOSAIC_TMP'])}"] if os.environ.get("ONCOMOSAIC_TMP") else []
+        return wsl.wrap(["/usr/bin/env", f"PATH={b}:/usr/local/bin:/usr/bin:/bin", *tmp, *argv])
     b = str(root() / env / "bin")
     return ["/usr/bin/env", f"PATH={b}{os.pathsep}{os.environ.get('PATH', '')}", *argv]
 
@@ -99,7 +103,7 @@ def _with_env(env: str, argv: list) -> list:
 def cmd(tool: str, *args) -> list:
     env = ENVS[tool]
     if wsl.is_windows():
-        return _with_env(env, [f"{WSL_ROOT}/{env}/bin/{tool}", *args])
+        return _with_env(env, [f"{wsl.active()[1]}/{env}/bin/{tool}", *args])
     return _with_env(env, [str(root() / env / "bin" / tool), *args])
 
 
@@ -110,5 +114,5 @@ def path(p) -> str:
 
 def cmd_python(env: str) -> list:
     if wsl.is_windows():
-        return _with_env(env, [f"{WSL_ROOT}/{env}/bin/python"])
+        return _with_env(env, [f"{wsl.active()[1]}/{env}/bin/python"])
     return _with_env(env, [str(root() / env / "bin" / "python")])

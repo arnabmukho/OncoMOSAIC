@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from .tools import find
+from .tools import find, sort_tmp
 
 
 def _run(*args) -> None:
@@ -34,7 +34,7 @@ def merge_varscan(base: Path, final: Path) -> None:
         parts.append(dst)
     tmp = Path(str(final) + ".unsorted.vcf.gz")
     _run(bcf, "concat", "-a", "-Oz", "-o", tmp, *parts)
-    _run(bcf, "sort", "-Oz", "-o", final, tmp)
+    _run(bcf, "sort", "-T", sort_tmp(), "-Oz", "-o", final, tmp)
     _run(bcf, "index", "-t", final)
     for p in parts + [tmp]:
         p.unlink(missing_ok=True)

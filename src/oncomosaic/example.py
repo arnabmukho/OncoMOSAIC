@@ -21,7 +21,8 @@ def bundled() -> Path | None:
 
 
 def default_target() -> Path:
-    return Path.home() / "OncoMOSAIC_example"
+    """Current folder (the CLI) -- never silently the home folder on the system drive."""
+    return Path.cwd() / "OncoMOSAIC_example"
 
 
 def prepare(dest: Path | None = None) -> Path:

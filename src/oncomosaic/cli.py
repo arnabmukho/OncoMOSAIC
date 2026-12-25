@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import resources, runtime, __version__, pipeline, samplesheet
-from .config import free_space_gb, load_config
+from .config import data_home, explicit_home, free_space_gb, home_for, load_config, use_scratch
 from .reference import Reference
 
 
@@ -35,16 +35,18 @@ def main(argv: list[str] | None = None) -> int:
     val.add_argument("samplesheet")
 
     ex = sub.add_parser("example", help="copy the bundled example data (tumor/normal WES, RNA-seq, 450K) to a folder")
-    ex.add_argument("--dir", help="destination (default: ~/OncoMOSAIC_example)")
+    ex.add_argument("--dir", help="destination (default: ./OncoMOSAIC_example in the current folder)")
 
     st = sub.add_parser("setup", help="download the analysis engines now (otherwise done on first use)")
-    st.add_argument("--engines", default="java,rmeth", help="java (GATK/VarScan/FastQC), rmeth (R: minfi, DESeq2, edgeR)")
+    st.add_argument("--engines", default=None, help="java (GATK/VarScan/FastQC), rmeth (R: minfi, DESeq2, edgeR)")
     st.add_argument("--all", action="store_true", help="also download all GRCh38/GENCODE reference packs now")
+    st.add_argument("--data-dir", help="save this folder as the place for reference data, engines and Linux tools "
+                                       "(e.g. a large data drive); used by every later run")
     st.add_argument("--wsl", action="store_true", help="Windows: enable WSL2 and prepare the Linux-only tools "
                                                        "(STAR, Strelka2, DeepVariant, VEP)")
 
     ref = sub.add_parser("reference", help="install the GRCh38 + GENCODE reference bundle")
-    ref.add_argument("--dir")
+    ref.add_argument("--dir", help="reference folder (default: <data folder>/reference)")
     ref.add_argument("--packs", default="core,bwa,hisat2,knownsites")
 
     if not argv and len(sys.argv) == 1:
@@ -80,17 +82,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.cmd == "setup":
+        if a.data_dir:
+            from . import settings
+            d = Path(a.data_dir).resolve(); d.mkdir(parents=True, exist_ok=True)
+            settings.put("data_dir", str(d))
+            logging.info("data folder saved: %s (reference, engines and Linux tools go here)", d)
+            if not (a.wsl or a.all or a.engines):
+                return 0
         if a.wsl:
             from . import extras
             try:
-                extras.ensure()
+                where = extras.ensure()
             except RuntimeError as e:
                 logging.error("%s", e)
                 return 3
-            logging.info("Linux-only tools ready (STAR, Strelka2, VEP%s)",
+            logging.info("Linux-only tools ready in %s", where)
+            logging.info("STAR, Strelka2, VEP%s",
                          "; DeepVariant uses Docker or Apptainer" if extras.container_runtime() is None else ", DeepVariant")
             return 0
-        runtime.ensure([e.strip() for e in a.engines.split(",") if e.strip()])
+        runtime.ensure([e.strip() for e in (a.engines or "java,rmeth").split(",") if e.strip()])
         logging.info("analysis engines ready in %s", runtime.root())
         if a.all:
             Reference(load_config()).install(["core", "bwa", "hisat2", "knownsites"])
@@ -108,6 +118,14 @@ def main(argv: list[str] | None = None) -> int:
         logging.error("%s", e.args[0]); return 2
     sheet = samplesheet.load(a.samplesheet, check_files=not a.dry_run)
     out = Path(a.outdir).resolve()
+    if a.data_dir:
+        os.environ["ONCOMOSAIC_HOME"] = str(Path(a.data_dir).resolve())
+    elif not explicit_home():
+        os.environ["ONCOMOSAIC_HOME"] = str(home_for(out))
+    logging.info("data folder (reference, engines, Linux tools): %s", data_home())
+    tmp = Path(a.tmp).resolve() if a.tmp else out / "tmp"
+    use_scratch(tmp)                      # every temporary file stays with the results, not on C: or /tmp
+    logging.info("temporary files: %s", tmp)
     reference = Reference(cfg, a.reference)
     budget = resources.plan(cfg)
     logging.info("resources: %s", budget.describe())
@@ -122,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         if extras.wanted(cfg, assays):
             logging.info("Linux-only tools selected (STAR / Strelka2 / DeepVariant / VEP): preparing the extras engine")
             try:
-                extras.ensure()
+                logging.info("Linux tools: %s", extras.ensure())
             except RuntimeError as e:          # WSL2 refused or restart pending: clear message, no traceback
                 logging.error("%s", e)
                 return 3
@@ -138,9 +156,6 @@ def main(argv: list[str] | None = None) -> int:
         reference.install(packs)
         if bed and assays & {"WES", "WGS", "TARGETED"}:
             reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))
-    tmp = Path(a.tmp).resolve() if a.tmp else out / "tmp"
-    os.environ["ONCOMOSAIC_TMP"] = str(tmp)
-    tmp.mkdir(parents=True, exist_ok=True)
     (out / "run_config.json").write_text(json.dumps(cfg, indent=2, default=str))
     pipeline.build(sheet, cfg, reference, out, dry_run=a.dry_run).run()
     logging.info("finished: %s", out)
@@ -168,7 +183,9 @@ def _run_args(p):
     g = p.add_argument_group("resources")
     g.add_argument("--threads", type=int); g.add_argument("--memory", type=int, help="max memory in GB")
     g.add_argument("--tmp", help="temporary folder (e.g. node-local /scratch)")
-    g.add_argument("--reference", help="reference bundle directory (default $ONCOMOSAIC_HOME/reference)")
+    g.add_argument("--data-dir", help="folder for reference data, engines and Linux tools (default: the saved folder, "
+                                      "else the same drive as the results)")
+    g.add_argument("--reference", help="reference bundle directory (default <data folder>/reference)")
     g.add_argument("--keep-intermediates", action="store_true")
     g.add_argument("--dry-run", action="store_true", help="print commands without running")
     g.add_argument("--ignore-disk-check", dest="ignore_disk", action="store_true")
@@ -248,7 +265,7 @@ def _forward(argv: list[str]) -> list[str]:
             skip = False; continue
         if absnext:
             out.append(str(Path(x).resolve())); absnext = False; continue
-        if x in ("-o", "--outdir", "--tmp", "--reference", "--bed", "-c", "--config"):
+        if x in ("-o", "--outdir", "--tmp", "--reference", "--data-dir", "--bed", "-c", "--config"):
             out.append(x); absnext = True; continue
         k = x.split("=", 1)[0]
         if k in _SUBMIT_ONLY:

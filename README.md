@@ -60,6 +60,18 @@ The app downloads only what your samplesheet needs, once, with resume, retries a
 With a **BED file** (WES/targeted), known sites are **not** downloaded in full. Only the target regions are fetched
 over HTTP range requests, typically a few tens of MB. Methylation arrays need no download.
 
+### Where files are written
+
+Nothing large goes to the system drive unless you choose it:
+
+| What | Where |
+|---|---|
+| Results, logs, intermediate files | the results folder you choose |
+| Temporary files (Java, R, samtools, bcftools, GATK, Linux tools) | `<results>/tmp` (or `--tmp`, e.g. node-local scratch) |
+| Reference packs, analysis engines, Linux tools | the **data folder**: by default on the **same drive as the results** (`<drive>\OncoMOSAIC_data`); set it once in the app (Reference page) or with `oncomosaic setup --data-dir D:\OncoMOSAIC_data`, or per run with `--data-dir` |
+
+On HPC, point `ONCOMOSAIC_HOME` at a shared project folder so a whole lab uses one copy.
+
 ## Samplesheet
 
 ```csv
@@ -128,13 +140,17 @@ temporary files on node-local disk. The desktop installers include the same `onc
 | Differential expression | DESeq2, edgeR (quasi-likelihood; exact test with fixed BCV when a group has one sample), limma-voom; groups from the samplesheet `condition` column, else tumor vs normal |
 | Methylation | R 4.4.2 / Bioconductor 3.20 minfi (Noob, Funnorm, quantile, SWAN), detection-P QC, GRCh38 Infinium manifests and probe masks |
 
-Strelka2, STAR and VEP are Linux programs. On Linux they run natively; on Windows OncoMOSAIC runs the
-same binaries inside its own private WSL2 image, so results match. They download once, only when selected.
+Strelka2, STAR and VEP are Linux programs. On Linux they run natively; on Windows the same binaries run
+through WSL2, so results match. They download once, only when selected, into the data folder.
 
-WSL2 on Windows is set up for you: tick **Enable WSL2** in the installer, press **Set up WSL2 for Linux
-tools** on the Analysis page, run `oncomosaic-cli setup --wsl`, or simply select one of these tools and
-start the run. Windows asks once for administrator rights and may need one restart. Silent installs
-(`/VERYSILENT`) never change Windows features; WSL2 is then set up on first use.
+On Windows OncoMOSAIC **uses the WSL Linux you already have** (Ubuntu, Debian, ...): it only unpacks the
+tools into the data folder and runs them from there; nothing is installed inside your distribution and
+Docker's helper distributions are never used. Only if WSL2 is on but no distribution exists does it
+import a small private image, with its disk file in the data folder. If WSL2 is off, Windows asks once
+for administrator rights (and may need a restart) the first time you select one of these tools, press
+**Set up WSL2 for Linux tools**, or run `oncomosaic-cli setup --wsl`. The installer option is unticked by
+default and silent installs never change Windows features. To pick a specific distribution, set
+`ONCOMOSAIC_WSL_DISTRO=<name>`.
 
 ## Low-spec machines
 

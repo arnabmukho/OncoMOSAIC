@@ -60,7 +60,7 @@ def java_jar(jar: str) -> list[str]:
     """Command prefix for a bundled Java tool (GATK, Picard, VarScan, FastQC)."""
     java = find("java")
     path = locate(f"share/{jar}")
-    return [java, "-XX:+UseSerialGC", f"-Djava.io.tmpdir={os.environ.get('ONCOMOSAIC_TMP', '.')}", "-jar", str(path)]
+    return [java, "-XX:+UseSerialGC", f"-Djava.io.tmpdir={scratch()}", "-jar", str(path)]
 
 
 def fastqc(threads: int, outdir, fastqs) -> list:
@@ -91,3 +91,14 @@ def rscript(script) -> list:
 
 def infinium_dir() -> Path:
     return locate("share/infinium")
+
+
+def scratch() -> str:
+    """Temporary folder of the current run (inside the results folder unless --tmp is given)."""
+    import tempfile
+    return os.environ.get("ONCOMOSAIC_TMP") or tempfile.gettempdir()
+
+
+def sort_tmp() -> str:
+    """bcftools sort -T prefix: without it bcftools writes to /tmp (or C:\\Windows\\Temp)."""
+    return os.path.join(scratch(), "bcftools.XXXXXX")
