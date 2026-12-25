@@ -538,8 +538,14 @@ class Main(QMainWindow):
         l.addWidget(row("Annotation engine", self.engine))
         self.top = QSpinBox(); self.top.setRange(5, 100); self.top.setValue(c.get("mutations", {}).get("oncoplot_top", 20))
         l.addWidget(row("Oncoplot genes", self.top))
-        l.addWidget(label("ᴸ Linux tool: runs natively on Linux and through WSL2 on Windows (enabled by the installer). "
+        l.addWidget(label("ᴸ Linux tool: runs natively on Linux and through WSL2 on Windows (set up automatically on first use). "
                           "ᶜ DeepVariant runs from Google's official container (Apptainer, Singularity or Docker).", "hint", True))
+        if sys.platform.startswith("win"):
+            self.wsl_btn = QPushButton("Set up WSL2 for Linux tools")
+            self.wsl_btn.setToolTip("Enables WSL2 (asks for administrator rights) and prepares STAR, Strelka2 and VEP now, "
+                                    "instead of on the first run that needs them")
+            self.wsl_btn.clicked.connect(lambda: self._launch(["setup", "--wsl"]))
+            l.addWidget(self.wsl_btn, 0, Qt.AlignLeft)
         self.online = Toggle("Online rsID · CADD · COSMIC"); self.online.setToolTip("Looks up final variants on MyVariant.info; needs internet"); l.addWidget(self.online)
         grid.add(f, 0, 1, 2, 1)
 

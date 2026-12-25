@@ -18,8 +18,19 @@ def is_windows() -> bool:
     return sys.platform.startswith("win")
 
 
+RESTART_EXIT = 3010     # Windows: "success, restart required"
+
+
+class WslNeedsRestart(RuntimeError):
+    pass
+
+
 def _wsl(*args, **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(["wsl.exe", *args], capture_output=True, **kw)
+    # stdin from NUL: without WSL, wsl.exe can wait for a keypress ("press any key to install").
+    # No console window flashes up when called from the desktop app.
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.run(["wsl.exe", *args], capture_output=True, stdin=subprocess.DEVNULL,
+                          creationflags=flags, **kw)
 
 
 def platform_ready() -> bool:
@@ -40,18 +51,37 @@ def distro_ready() -> bool:
     return DISTRO in names
 
 
+def enable_platform() -> bool:
+    """Turn on the WSL2 platform (Windows shows its administrator prompt). Returns True when WSL2 is
+    usable now; raises WslNeedsRestart when Windows must restart first, RuntimeError on refusal."""
+    if platform_ready():
+        return True
+    ps = ("$p = Start-Process -FilePath wsl.exe -ArgumentList '--install','--no-distribution' "
+          "-Verb RunAs -Wait -PassThru; exit $p.ExitCode")
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, stdin=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=1800)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"could not start the WSL2 setup: {e}")
+    if r.returncode not in (0, RESTART_EXIT):
+        raise RuntimeError("WSL2 was not enabled (the administrator prompt was declined or Windows refused). "
+                           "The core pipeline works without it; only STAR, Strelka2, DeepVariant and VEP need WSL2.")
+    if platform_ready():
+        return True
+    raise WslNeedsRestart("WSL2 has been enabled. Restart Windows once, then run the analysis again.")
+
+
 def ensure(data_dir: Path) -> None:
-    """Import the OncoMOSAIC Linux image on first use (download handled by the runtime packs)."""
-    if not platform_ready():
-        raise RuntimeError("WSL2 is not enabled. Re-run the OncoMOSAIC installer and tick "
-                           "'Enable WSL2', or run 'wsl --install --no-distribution' as administrator.")
+    """Enable WSL2 if needed and import the OncoMOSAIC Linux image on first use."""
+    enable_platform()
     if distro_ready():
         return
     from . import extras
     image = next(extras.install("wsl-linux-x64").glob("*.tar*"))
     target = data_dir / "wsl"
     target.mkdir(parents=True, exist_ok=True)
-    r = _wsl("--import", DISTRO, str(target), str(image), "--version", "2")
+    r = _wsl("--import", DISTRO, str(target), str(image), "--version", "2", timeout=3600)
     if r.returncode != 0:
         raise RuntimeError("could not import the OncoMOSAIC WSL image: " + r.stderr.decode("utf-16-le", "ignore"))
 

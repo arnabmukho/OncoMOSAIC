@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("setup", help="download the analysis engines now (otherwise done on first use)")
     st.add_argument("--engines", default="java,rmeth", help="java (GATK/VarScan/FastQC), rmeth (R: minfi, DESeq2, edgeR)")
     st.add_argument("--all", action="store_true", help="also download all GRCh38/GENCODE reference packs now")
+    st.add_argument("--wsl", action="store_true", help="Windows: enable WSL2 and prepare the Linux-only tools "
+                                                       "(STAR, Strelka2, DeepVariant, VEP)")
 
     ref = sub.add_parser("reference", help="install the GRCh38 + GENCODE reference bundle")
     ref.add_argument("--dir")
@@ -78,6 +80,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.cmd == "setup":
+        if a.wsl:
+            from . import extras
+            try:
+                extras.ensure()
+            except RuntimeError as e:
+                logging.error("%s", e)
+                return 3
+            logging.info("Linux-only tools ready (STAR, Strelka2, VEP%s)",
+                         "; DeepVariant uses Docker or Apptainer" if extras.container_runtime() is None else ", DeepVariant")
+            return 0
         runtime.ensure([e.strip() for e in a.engines.split(",") if e.strip()])
         logging.info("analysis engines ready in %s", runtime.root())
         if a.all:
@@ -109,7 +121,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import extras
         if extras.wanted(cfg, assays):
             logging.info("Linux-only tools selected (STAR / Strelka2 / DeepVariant / VEP): preparing the extras engine")
-            extras.ensure()
+            try:
+                extras.ensure()
+            except RuntimeError as e:          # WSL2 refused or restart pending: clear message, no traceback
+                logging.error("%s", e)
+                return 3
         need, have = resources.check_disk(sheet, out)
         logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)
         if have < need and not a.ignore_disk:
