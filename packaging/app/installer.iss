@@ -24,15 +24,35 @@ Name: "{autodesktop}\OncoMOSAIC"; Filename: "{app}\OncoMOSAIC.exe"; Tasks: deskt
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"
 Name: addpath; Description: "Add oncomosaic-cli to PATH"
-Name: wsl; Description: "Enable WSL2 for the Linux-only tools (Strelka2, DeepVariant, STAR). Needs administrator rights and may ask for a restart."; Check: not WslReady
+Name: wsl; Description: "Enable WSL2 for the Linux-only tools (Strelka2, DeepVariant, STAR). Needs administrator rights and may ask for a restart."; Check: WslTaskAvailable
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addpath; Check: NeedsAddPath(ExpandConstant('{app}'))
 [Code]
+var WslChecked, WslOk: boolean;
+
 function WslReady(): boolean;
 var Code: integer;
 begin
-  { wsl --status succeeds only when the WSL2 platform is installed and enabled }
-  Result := Exec(ExpandConstant('{sys}\wsl.exe'), '--status', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  { wsl.exe can wait for a keypress ("press any key to install") when WSL is absent, so
+    probe it with stdin from NUL and a hard 20 s limit. Cached: Inno evaluates Check
+    functions several times. }
+  if not WslChecked then begin
+    WslOk := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "$p = Start-Process -FilePath cmd.exe ' +
+      '-ArgumentList ''/c wsl.exe --status <NUL >NUL 2>&1'' -WindowStyle Hidden -PassThru; ' +
+      'if (-not $p.WaitForExit(20000)) { $p.Kill(); exit 1 }; exit $p.ExitCode"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+    WslChecked := True;
+  end;
+  Result := WslOk;
+end;
+
+function WslTaskAvailable(): boolean;
+begin
+  { never enable a Windows feature unattended: silent installs skip WSL2 (the app sets it
+    up on first use of a Linux-only tool) }
+  if WizardSilent then Result := False
+  else Result := not WslReady;
 end;
 
 procedure EnableWsl();
