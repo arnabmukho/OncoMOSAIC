@@ -29,7 +29,7 @@ LINES = {  # line id: (colour, legend)
     "RNA": ("#8f63e8", "Transcriptome: total RNA-seq"),
     "METH": ("#e0a526", "Epigenome: 450K · EPIC · EPICv2"),
     "REF": ("#2fae6b", "Reference: GRCh38 · GENCODE v50"),
-    "QC": ("#7fb7e6", "Alignment summary statistics"),
+    "QC": ("#7fb7e6", "Alignment QC: BAM summary statistics"),
 }
 
 # stations: id, line, label, x, y, label position ("above"/"below"), task prefixes

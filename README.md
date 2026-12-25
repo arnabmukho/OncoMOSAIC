@@ -128,9 +128,13 @@ temporary files on node-local disk. The desktop installers include the same `onc
 | Differential expression | DESeq2, edgeR (quasi-likelihood; exact test with fixed BCV when a group has one sample), limma-voom; groups from the samplesheet `condition` column, else tumor vs normal |
 | Methylation | R 4.4.2 / Bioconductor 3.20 minfi (Noob, Funnorm, quantile, SWAN), detection-P QC, GRCh38 Infinium manifests and probe masks |
 
-Strelka2, STAR and VEP are Linux programs. On Linux they run natively; on Windows the installer can
-enable WSL2 and OncoMOSAIC runs the same binaries inside its own private WSL2 image, so results match.
-They download once, only when selected.
+Strelka2, STAR and VEP are Linux programs. On Linux they run natively; on Windows OncoMOSAIC runs the
+same binaries inside its own private WSL2 image, so results match. They download once, only when selected.
+
+WSL2 on Windows is set up for you: tick **Enable WSL2** in the installer, press **Set up WSL2 for Linux
+tools** on the Analysis page, run `oncomosaic-cli setup --wsl`, or simply select one of these tools and
+start the run. Windows asks once for administrator rights and may need one restart. Silent installs
+(`/VERYSILENT`) never change Windows features; WSL2 is then set up on first use.
 
 ## Low-spec machines
 
