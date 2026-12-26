@@ -207,7 +207,10 @@ jobs:
           print("safe extraction OK ->", d)
           open("xdir", "w").write(d)
           PY
-          X=$RUNNER_TEMP/$(cat xdir)/deepvariant; $X/bin/python3 -c "import tensorflow as tf; print('extracted copy runs: TF', tf.__version__)"
+          X=$(cat xdir)/deepvariant; D=$RUNNER_TEMP/qs
+          sh $RUNNER_TEMP/run.sh $X $D WES extracted
+          if diff <(zcat $D/ref.WES.vcf.gz | grep -v '^##') <(zcat $D/out.extracted.WES.vcf.gz | grep -v '^##') >/dev/null; then
+            echo "IDENTICAL copy unpacked like the app"; else echo "DIFFERENT after unpacking"; exit 1; fi
       - name: publish
         if: inputs.publish == 'yes'
         run: |
