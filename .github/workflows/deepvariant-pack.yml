@@ -86,6 +86,8 @@ jobs:
           PY
           # absolute symlinks -> relative (so the folder can live anywhere and passes safe extraction)
           find $O -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$O$t")" "$l";; esac; done
+          # links that still lead outside the bundle (developer files) are dropped; the tests below prove nothing needs them
+          find $O -type l | while read -r l; do t=$(readlink -f "$l" 2>/dev/null || true); case "$t" in "$O"/*) ;; *) echo "drop link: ${l#$O/} -> $(readlink "$l")"; rm -f "$l";; esac; done
           LD=$(cd $O && realpath --relative-to=$O $(readlink -f $O/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 2>/dev/null || ls $O/usr/lib/x86_64-linux-gnu/ld-2.*.so))
           echo "loader: $LD"
           cat > $B/bin/python3 <<SH
