@@ -201,9 +201,9 @@ jobs:
           d = tempfile.mkdtemp(dir=".")
           with tarfile.open(fileobj=io.BufferedReader(lzma.LZMAFile(io.BufferedReader(S())), 1 << 20), mode="r|") as tf:
               try:
-              tf.extractall(d, filter="data")
-          except tarfile.LinkOutsideDestinationError as e:
-              print("offending member:", e.tarinfo.name, "->", e.tarinfo.linkname); raise
+                  tf.extractall(d, filter="data")
+              except tarfile.LinkOutsideDestinationError as e:
+                  print("offending member:", e.tarinfo.name, "->", e.tarinfo.linkname); raise
           print("safe extraction OK ->", d)
           open("xdir", "w").write(d)
           PY
