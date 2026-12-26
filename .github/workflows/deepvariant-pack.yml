@@ -1,0 +1,20 @@
+name: deepvariant-pack
+on: {workflow_dispatch: {inputs: {stage: {default: probe}}}}
+permissions: {contents: write, actions: read}
+env: {GH_TOKEN: "${{ github.token }}", DV: "1.6.1"}
+jobs:
+  probe:
+    if: inputs.stage == 'probe'
+    runs-on: ubuntu-22.04
+    steps:
+      - run: |
+          docker pull -q google/deepvariant:$DV
+          docker run --rm --entrypoint /bin/bash google/deepvariant:$DV -c '
+            set -x
+            ls -la /opt/deepvariant/bin | head -40; ls -la /opt/models /opt/models/*
+            file /opt/deepvariant/bin/make_examples /opt/deepvariant/bin/call_variants /opt/deepvariant/bin/postprocess_variants 2>/dev/null || head -c 600 /opt/deepvariant/bin/make_examples
+            head -c 300 /opt/deepvariant/bin/make_examples.zip | strings | head; ls -la /opt/deepvariant/bin/*.zip
+            python3 --version; readlink -f $(which python3); ldd --version | head -1; cat /etc/os-release | head -2
+            cd /tmp && unzip -p /opt/deepvariant/bin/make_examples.zip __main__.py | grep -n "PYTHON_BINARY\|mkdtemp\|def Main" | head
+            du -sh /usr /opt /usr/local/lib/python3.8/dist-packages /usr/lib/python3/dist-packages /usr/local/lib/python3.8/dist-packages/* 2>/dev/null | sort -h | tail -15
+            python3 -c "import sys; print(sys.path)"'
