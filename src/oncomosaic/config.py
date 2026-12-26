@@ -56,13 +56,24 @@ def data_home() -> Path:
     if os.environ.get("ONCOMOSAIC_HOME"):
         return Path(os.environ["ONCOMOSAIC_HOME"])
     from . import settings
-    saved = settings.get("data_dir")
+    saved = settings.get("data_dir") or installer_home()
     return Path(saved) if saved else default_home()
+
+
+def installer_home() -> str:
+    """The data folder chosen in the Windows installer (data_dir.txt next to the program)."""
+    import sys
+    if not getattr(sys, "frozen", False):
+        return ""
+    try:
+        return (Path(sys.executable).parent / "data_dir.txt").read_text("utf-8-sig").strip()
+    except OSError:
+        return ""
 
 
 def explicit_home() -> bool:
     from . import settings
-    return bool(os.environ.get("ONCOMOSAIC_HOME") or settings.get("data_dir"))
+    return bool(os.environ.get("ONCOMOSAIC_HOME") or settings.get("data_dir") or installer_home())
 
 
 def _volume(p: Path):

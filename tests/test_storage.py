@@ -78,3 +78,16 @@ def test_tools_run_in_chosen_distro(monkeypatch):
     assert c[:4] == ["wsl.exe", "-d", "Ubuntu", "--"]
     assert "TMPDIR=/mnt/e/res/tmp" in c
     assert c[-2] == "/mnt/e/OncoMOSAIC_data/runtime/x/main/bin/STAR"
+
+
+def test_installer_choice_is_the_data_folder(tmp_path, monkeypatch):
+    import sys
+    from oncomosaic import config, settings
+    monkeypatch.delenv("ONCOMOSAIC_HOME", raising=False)
+    monkeypatch.setattr(settings, "get", lambda k, d=None: d)
+    exe = tmp_path / "app" / "OncoMOSAIC.exe"; exe.parent.mkdir(); exe.write_text("")
+    (exe.parent / "data_dir.txt").write_text("\ufeffD:\\OncoMOSAIC_data\r\n", "utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    assert config.installer_home() == "D:\\OncoMOSAIC_data"
+    assert config.explicit_home() and str(config.data_home()) == "D:\\OncoMOSAIC_data"

@@ -5,6 +5,8 @@ AppName=OncoMOSAIC
 AppVersion={#AppVersion}
 AppPublisher=arnabmukho
 DefaultDirName={autopf}\OncoMOSAIC
+; always ask where to install (the default 'auto' hides the page after any earlier install)
+DisableDirPage=no
 DefaultGroupName=OncoMOSAIC
 OutputBaseFilename=OncoMOSAIC-{#AppVersion}-windows-x64-setup
 OutputDir=..\..\release
@@ -29,6 +31,49 @@ Name: wsl; Description: "Turn on WSL2 now for the optional Linux-only tools (STA
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addpath; Check: NeedsAddPath(ExpandConstant('{app}'))
 [Code]
 var WslChecked, WslOk: boolean;
+    DataPage: TInputDirWizardPage;
+    DataEdited: boolean;
+    LastDefault: string;
+
+function DataDefault(): string;
+begin
+  { large data (reference genome, indexes, engines) next to the app's drive, not on C: by habit }
+  Result := ExtractFileDrive(WizardDirValue) + '\OncoMOSAIC_data';
+end;
+
+procedure InitializeWizard();
+begin
+  DataPage := CreateInputDirPage(wpSelectDir, 'Where should OncoMOSAIC keep its data?',
+    'Reference genome, aligner indexes and analysis engines are downloaded here on first use.',
+    'About 15 GB for exome / RNA-seq, more for whole genomes. Choose a drive with plenty of free space. ' +
+    'Analysis results and temporary files go to the results folder you pick in the app.',
+    False, '');
+  DataPage.Add('Data folder:');
+  DataPage.Values[0] := Trim(ExpandConstant('{param:DATADIR|}'));
+  DataEdited := DataPage.Values[0] <> '';
+end;
+
+procedure CurPageChanged(CurPageID: integer);
+var Prev: AnsiString;
+begin
+  if CurPageID <> DataPage.ID then exit;
+  { an earlier install's choice wins; otherwise follow the install drive until the user types a folder }
+  if (not DataEdited) and LoadStringFromFile(AddBackslash(WizardDirValue) + 'data_dir.txt', Prev)
+     and (Trim(String(Prev)) <> '') then begin
+    DataPage.Values[0] := Trim(String(Prev));
+    DataEdited := True;
+  end;
+  if (not DataEdited) or (DataPage.Values[0] = LastDefault) then begin
+    LastDefault := DataDefault();
+    DataPage.Values[0] := LastDefault;
+  end;
+end;
+
+function DataDir(): string;
+begin
+  Result := Trim(DataPage.Values[0]);
+  if Result = '' then Result := DataDefault();
+end;
 
 function WslReady(): boolean;
 var Code: integer;
@@ -69,7 +114,12 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('wsl') then EnableWsl();
+  if CurStep = ssPostInstall then begin
+    { read by the app: where reference data, engines and Linux tools live }
+    ForceDirectories(DataDir());
+    SaveStringToFile(ExpandConstant('{app}\data_dir.txt'), DataDir(), False);
+    if WizardIsTaskSelected('wsl') then EnableWsl();
+  end;
 end;
 
 function NeedsAddPath(P: string): boolean;
@@ -78,5 +128,7 @@ begin
   if not RegQueryStringValue(HKCU, 'Environment', 'Path', OrigPath) then begin Result := True; exit; end;
   Result := Pos(';' + Uppercase(P) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
 end;
+[UninstallDelete]
+Type: files; Name: "{app}\data_dir.txt"
 [Run]
 Filename: "{app}\OncoMOSAIC.exe"; Description: "Launch OncoMOSAIC"; Flags: nowait postinstall skipifsilent

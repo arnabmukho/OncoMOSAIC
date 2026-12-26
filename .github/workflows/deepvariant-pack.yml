@@ -1,20 +1,139 @@
 name: deepvariant-pack
-on: {workflow_dispatch: {inputs: {stage: {default: probe}}}}
+# DeepVariant without Docker/Apptainer: the official image's own Python, TensorFlow, glibc and models,
+# started through the image's dynamic loader, so it runs on any x86-64 Linux (and in any WSL distro)
+# with nothing installed. Published as 'deepvariant-linux-x64' (xz) under the 'extras-1' tag, only
+# after its VCFs match the official container exactly.
+on: {workflow_dispatch: {inputs: {publish: {default: "yes"}}}}
 permissions: {contents: write, actions: read}
-env: {GH_TOKEN: "${{ github.token }}", DV: "1.6.1"}
+env: {GH_TOKEN: "${{ github.token }}", DV: "1.6.1", TAG: extras-1}
 jobs:
-  probe:
-    if: inputs.stage == 'probe'
+  build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 120
     steps:
-      - run: |
+      - uses: actions/checkout@v4
+      - name: extract the official image
+        run: |
+          set -e
           docker pull -q google/deepvariant:$DV
-          docker run --rm --entrypoint /bin/bash google/deepvariant:$DV -c '
-            set -x
-            ls -la /opt/deepvariant/bin | head -40; ls -la /opt/models /opt/models/*
-            file /opt/deepvariant/bin/make_examples /opt/deepvariant/bin/call_variants /opt/deepvariant/bin/postprocess_variants 2>/dev/null || head -c 600 /opt/deepvariant/bin/make_examples
-            head -c 300 /opt/deepvariant/bin/make_examples.zip | strings | head; ls -la /opt/deepvariant/bin/*.zip
-            python3 --version; readlink -f $(which python3); ldd --version | head -1; cat /etc/os-release | head -2
-            cd /tmp && unzip -p /opt/deepvariant/bin/make_examples.zip __main__.py | grep -n "PYTHON_BINARY\|mkdtemp\|def Main" | head
-            du -sh /usr /opt /usr/local/lib/python3.8/dist-packages /usr/lib/python3/dist-packages /usr/local/lib/python3.8/dist-packages/* 2>/dev/null | sort -h | tail -15
-            python3 -c "import sys; print(sys.path)"'
+          R=$RUNNER_TEMP/img; mkdir -p $R
+          docker export $(docker create google/deepvariant:$DV) | tar -x -C $R --exclude='dev/*' --exclude='proc/*' --exclude='sys/*'
+          du -sh $R/opt/* $R/usr/* 2>/dev/null | sort -h | tail -12
+      - name: assemble the portable bundle
+        run: |
+          set -e
+          R=$RUNNER_TEMP/img; P=$RUNNER_TEMP/deepvariant-linux-x64; B=$P/deepvariant; O=$B/root
+          mkdir -p $O/usr/bin $O/usr/lib $O/usr/local/lib $O/opt/deepvariant/bin $O/opt/models $B/bin
+          cp -a $R/usr/lib/x86_64-linux-gnu $O/usr/lib/
+          cp -a $R/usr/lib/python3.8 $R/usr/lib/python3 $O/usr/lib/
+          cp -a $R/usr/local/lib/python3.8 $O/usr/local/lib/
+          cp -a $R/usr/bin/python3.8 $O/usr/bin/
+          ln -s usr/lib $O/lib
+          for m in wes wgs; do cp -a $R/opt/models/$m $O/opt/models/; done
+          rm -rf $O/usr/lib/x86_64-linux-gnu/{perl,perl-base,perl5,dri,gconv,libLLVM*,gcc,mfx,vdpau} 2>/dev/null || true
+          find $O -name '*.a' -delete; find $O -type d -name tests -path '*dist-packages*' -prune -exec rm -rf {} +
+          # the three steps run_deepvariant uses, re-exec'ing 'python3' from PATH (= our wrapper)
+          python3 - $R/opt/deepvariant/bin $O/opt/deepvariant/bin <<'PY'
+          import sys, zipfile
+          src, dst = sys.argv[1], sys.argv[2]
+          for t in ("make_examples", "call_variants", "postprocess_variants"):
+              zi = zipfile.ZipFile(f"{src}/{t}.zip"); zo = zipfile.ZipFile(f"{dst}/{t}.zip", "w", zipfile.ZIP_DEFLATED)
+              for i in zi.infolist():
+                  d = zi.read(i)
+                  if i.filename == "__main__.py":
+                      new = d.replace(b"PYTHON_BINARY = '/usr/bin/python3'", b"PYTHON_BINARY = 'python3'")
+                      assert new != d, "stub changed"; d = new
+                  zo.writestr(i, d)
+              zo.close()
+          PY
+          # absolute symlinks -> relative (so the folder can live anywhere and passes safe extraction)
+          find $O -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$O$t")" "$l";; esac; done
+          LD=$(cd $O && realpath --relative-to=$O $(readlink -f $O/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 2>/dev/null || ls $O/usr/lib/x86_64-linux-gnu/ld-2.*.so))
+          echo "loader: $LD"
+          cat > $B/bin/python3 <<SH
+          #!/bin/sh
+          # Python 3.8 + TensorFlow from the DeepVariant image, run through the image's own loader and glibc.
+          H=\$(cd "\$(dirname "\$0")/.." && pwd); R="\$H/root"
+          unset LD_LIBRARY_PATH LD_PRELOAD PYTHONSTARTUP
+          export PYTHONNOUSERSITE=1 PYTHONHOME="\$R/usr" PYTHONPATH="\$R/usr/local/lib/python3.8/dist-packages:\$R/usr/lib/python3/dist-packages"
+          exec "\$R/$LD" --library-path "\$R/usr/lib/x86_64-linux-gnu:\$R/usr/local/lib" "\$R/usr/bin/python3.8" "\$@"
+          SH
+          cat > $B/bin/dv <<'SH'
+          #!/bin/sh
+          # dv make_examples|call_variants|postprocess_variants [args]   (models: $H/root/opt/models/{wes,wgs})
+          H=$(cd "$(dirname "$0")/.." && pwd); T=$1; shift
+          PATH="$H/bin:$PATH"; export PATH
+          exec "$H/bin/python3" "$H/root/opt/deepvariant/bin/$T.zip" "$@"
+          SH
+          sed -i 's/^          //' $B/bin/python3 $B/bin/dv; chmod +x $B/bin/*
+          echo "$DV" > $B/VERSION
+          find $O -type l ! -exec test -e {} \; -print | head -20 > $RUNNER_TEMP/broken.txt; echo "broken links: $(wc -l < $RUNNER_TEMP/broken.txt)"; head $RUNNER_TEMP/broken.txt
+          du -sh $B $O/usr/lib/x86_64-linux-gnu $O/usr/local/lib/python3.8 $O/usr/lib/python3*
+          $B/bin/python3 -c "import tensorflow as tf, sys; print('TF', tf.__version__, sys.prefix)"
+      - name: test data (DeepVariant quickstart)
+        run: |
+          set -e; D=$RUNNER_TEMP/qs; mkdir -p $D; cd $D
+          for f in NA12878_S1.chr20.10_10p1mb.bam NA12878_S1.chr20.10_10p1mb.bam.bai ucsc.hg19.chr20.unittest.fasta.gz ucsc.hg19.chr20.unittest.fasta.gz.fai ucsc.hg19.chr20.unittest.fasta.gz.gzi; do
+            curl -fsSL --retry 5 -o $f https://storage.googleapis.com/deepvariant/quickstart-testdata/$f; done
+      - name: official container (truth)
+        run: |
+          set -e; D=$RUNNER_TEMP/qs
+          for M in WGS WES; do
+            docker run --rm -u $(id -u):$(id -g) -v $D:$D google/deepvariant:$DV /opt/deepvariant/bin/run_deepvariant --model_type $M \
+              --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --reads $D/NA12878_S1.chr20.10_10p1mb.bam --regions chr20:10,000,000-10,010,000 \
+              --output_vcf $D/ref.$M.vcf.gz --num_shards 2 --intermediate_results_dir $D/tmp_ref_$M
+          done
+      - name: portable bundle on this host and on bare Rocky 8 / Ubuntu 24.04 / Debian 12
+        run: |
+          set -e; D=$RUNNER_TEMP/qs; B=$RUNNER_TEMP/deepvariant-linux-x64/deepvariant
+          cat > $RUNNER_TEMP/run.sh <<'SH'
+          set -e; B=$1; D=$2; M=$3; tag=$4; m=$(echo $M | tr A-Z a-z); W=$D/w_${tag}_$M; rm -rf $W; mkdir -p $W
+          export TMPDIR=$W
+          for i in 0 1; do "$B/bin/dv" make_examples --mode calling --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --reads $D/NA12878_S1.chr20.10_10p1mb.bam \
+            --examples "$W/make_examples.tfrecord@2.gz" --channels insert_size --regions chr20:10,000,000-10,010,000 --task $i & done; wait
+          "$B/bin/dv" call_variants --outfile $W/cv.tfrecord.gz --examples "$W/make_examples.tfrecord@2.gz" --checkpoint $B/root/opt/models/$m
+          "$B/bin/dv" postprocess_variants --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --infile $W/cv.tfrecord.gz --outfile $D/out.$tag.$M.vcf.gz --cpus 2
+          SH
+          sed -i 's/^          //' $RUNNER_TEMP/run.sh
+          for M in WGS WES; do sh $RUNNER_TEMP/run.sh $B $D $M host 2>&1 | tail -3; done
+          for img in rockylinux:8 ubuntu:24.04 debian:12-slim; do
+            t=$(echo $img | tr ':.' '__')
+            docker run --rm -u $(id -u):$(id -g) -v $B:$B -v $D:$D -v $RUNNER_TEMP/run.sh:/run.sh $img sh -c "sh /run.sh $B $D WGS $t" 2>&1 | tail -2
+          done
+      - name: identical to the official container
+        run: |
+          set -e; D=$RUNNER_TEMP/qs; cd $D
+          body() { zcat "$1" | grep -v '^##'; }
+          for M in WGS WES; do echo "$M: $(body ref.$M.vcf.gz | grep -vc '^#') calls"; done
+          for f in out.*.vcf.gz; do M=${f##*.}; M=$(echo $f | sed 's/.*\.\(W[GE]S\)\.vcf\.gz/\1/')
+            if diff <(body ref.$M.vcf.gz) <(body $f) > /dev/null; then echo "IDENTICAL $f"; else echo "DIFFERENT $f"; diff <(body ref.$M.vcf.gz) <(body $f) | head; exit 1; fi; done
+          diff <(zcat ref.WGS.vcf.gz | grep '^##' | grep -v -i 'command\|source=') <(zcat out.host.WGS.vcf.gz | grep '^##' | grep -v -i 'command\|source=') && echo "headers match"
+      - name: package (xz) and check safe extraction like the app does
+        run: |
+          set -e; cd $RUNNER_TEMP && rm -rf assets manifest-*.json
+          NO_UPLOAD=1 COMPRESS=xz bash $GITHUB_WORKSPACE/packaging/reference/publish.sh deepvariant-linux-x64 $RUNNER_TEMP $TAG
+          ls -la assets; cat manifest-deepvariant-linux-x64.json
+          python3 - <<'PY'
+          import glob, io, lzma, tarfile, tempfile
+          parts = sorted(glob.glob("assets/deepvariant-linux-x64.tar.part*"))
+          class S(io.RawIOBase):
+              def __init__(s): s.f = [open(p, "rb") for p in parts]; s.i = 0
+              def readable(s): return True
+              def readinto(s, b):
+                  while s.i < len(s.f):
+                      n = s.f[s.i].readinto(b)
+                      if n: return n
+                      s.i += 1
+                  return 0
+          d = tempfile.mkdtemp(dir=".")
+          with tarfile.open(fileobj=io.BufferedReader(lzma.LZMAFile(io.BufferedReader(S())), 1 << 20), mode="r|") as tf:
+              tf.extractall(d, filter="data")
+          print("safe extraction OK ->", d)
+          open("xdir", "w").write(d)
+          PY
+          X=$RUNNER_TEMP/$(cat xdir)/deepvariant; $X/bin/python3 -c "import tensorflow as tf; print('extracted copy runs: TF', tf.__version__)"
+      - name: publish
+        if: inputs.publish == 'yes'
+        run: |
+          cd $RUNNER_TEMP
+          gh release upload $TAG assets/* --clobber --repo "$GITHUB_REPOSITORY"

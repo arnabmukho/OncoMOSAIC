@@ -107,6 +107,13 @@ class Reference:
                         return n
                     s.fh.close(); s.path.unlink(); s.fh = None; s.i += 1
 
+        def stream():
+            raw = io.BufferedReader(PartStream(), 1 << 20)
+            if m.get("compression") == "xz":         # decompressed on the fly: no compressed copy on disk
+                import lzma
+                return io.BufferedReader(lzma.LZMAFile(raw), 1 << 20)
+            return raw
+
         if extract_cmd:                 # e.g. Linux tar inside WSL: keeps symlinks and permissions
             import shutil
             import subprocess
@@ -115,7 +122,7 @@ class Reference:
                 p = subprocess.Popen(extract_cmd(dest_dir), stdin=subprocess.PIPE, stderr=err,
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 try:
-                    shutil.copyfileobj(io.BufferedReader(PartStream(), 1 << 20), p.stdin, 1 << 20)
+                    shutil.copyfileobj(stream(), p.stdin, 1 << 20)
                 finally:
                     p.stdin.close()
                 rc = p.wait()
@@ -123,7 +130,7 @@ class Reference:
                 raise RuntimeError(f"unpacking '{pack}' failed: " + errlog.read_text("utf-8", "ignore")[-500:])
             errlog.unlink(missing_ok=True)
             return
-        with tarfile.open(fileobj=io.BufferedReader(PartStream(), 1 << 20), mode="r|") as tf:
+        with tarfile.open(fileobj=stream(), mode="r|") as tf:
             tf.extractall(dest_dir, filter="data")
 
     def _install_known_sites(self, m: dict, progress, workers: int) -> None:
