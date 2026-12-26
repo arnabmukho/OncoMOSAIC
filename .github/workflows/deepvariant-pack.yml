@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5        # same Python as the app (its safe-unpack rules)
+        with: {python-version: "3.12"}
       - name: extract the official image
         run: |
           set -e
@@ -84,10 +86,34 @@ jobs:
           assert A == B, f"python unzip differs from unzip: {sorted(set(A) ^ set(B))[:5]} {[k for k in A if k in B and A[k] != B[k]][:5]}"
           print("python unpack == unzip:", len(A), "entries,", sum(v[0] == "L" for v in A.values()), "symlinks")
           PY
-          # absolute symlinks -> relative (so the folder can live anywhere and passes safe extraction)
-          find $O -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$O$t")" "$l";; esac; done
-          # links that still lead outside the bundle (developer files) are dropped; the tests below prove nothing needs them
-          find $O -type l | while read -r l; do t=$(readlink -f "$l" 2>/dev/null || true); case "$t" in "$O"/*) ;; *) echo "drop link: ${l#$O/} -> $(readlink "$l")"; rm -f "$l";; esac; done
+          # every link relative and inside the bundle, judged lexically like the app's safe unpacking
+          python3 - $O <<'PY'
+          import os, sys
+          O = sys.argv[1]
+          for dp, dn, fn in os.walk(O):
+              for n in dn + fn:
+                  l = os.path.join(dp, n)
+                  if not os.path.islink(l):
+                      continue
+                  t = os.readlink(l)
+                  tgt = os.path.normpath(O + t if t.startswith("/") else os.path.join(dp, t))
+                  inside = tgt.startswith(O + os.sep) and os.path.lexists(tgt)
+                  if inside:
+                      new = os.path.relpath(tgt, dp)
+                      if new != t:
+                          os.remove(l); os.symlink(new, l)
+                  else:
+                      print("drop link:", os.path.relpath(l, O), "->", t); os.remove(l)
+          bad = []
+          for dp, dn, fn in os.walk(O):
+              for n in dn + fn:
+                  l = os.path.join(dp, n)
+                  if os.path.islink(l):
+                      t = os.readlink(l); r = os.path.normpath(os.path.join(dp, t))
+                      if t.startswith("/") or not r.startswith(O + os.sep):
+                          bad.append((l, t))
+          assert not bad, bad[:5]
+          PY
           LD=$(cd $O && realpath --relative-to=$O $(readlink -f $O/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 2>/dev/null || ls $O/usr/lib/x86_64-linux-gnu/ld-2.*.so))
           echo "loader: $LD"
           cat > $B/bin/python3 <<SH
@@ -174,7 +200,10 @@ jobs:
                   return 0
           d = tempfile.mkdtemp(dir=".")
           with tarfile.open(fileobj=io.BufferedReader(lzma.LZMAFile(io.BufferedReader(S())), 1 << 20), mode="r|") as tf:
+              try:
               tf.extractall(d, filter="data")
+          except tarfile.LinkOutsideDestinationError as e:
+              print("offending member:", e.tarinfo.name, "->", e.tarinfo.linkname); raise
           print("safe extraction OK ->", d)
           open("xdir", "w").write(d)
           PY
