@@ -91,3 +91,20 @@ def test_installer_choice_is_the_data_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "executable", str(exe))
     assert config.installer_home() == "D:\\OncoMOSAIC_data"
     assert config.explicit_home() and str(config.data_home()) == "D:\\OncoMOSAIC_data"
+
+
+def test_deepvariant_runs_from_the_pack_not_a_container(tmp_path, monkeypatch):
+    from oncomosaic import extras, wsl
+    monkeypatch.setenv("ONCOMOSAIC_HOME", str(tmp_path))
+    monkeypatch.setattr(wsl, "is_windows", lambda: False)
+    c = extras.dv_cmd("call_variants", "--checkpoint", extras.dv_model("WES"))
+    assert c[0].endswith("deepvariant-linux-x64/deepvariant/bin/dv".replace("/", __import__("os").sep)) or c[0].endswith("bin/dv")
+    assert c[1] == "call_variants" and c[-1].replace("\\", "/").endswith("opt/models/wes")
+    assert not any(x in ("docker", "apptainer", "singularity") for x in c)
+    monkeypatch.setattr(wsl, "is_windows", lambda: True)
+    monkeypatch.setattr(wsl, "active", lambda: ("Ubuntu-24.04", "/x"))
+    monkeypatch.setenv("ONCOMOSAIC_HOME", "E:\\OncoMOSAIC_data")
+    monkeypatch.setenv("ONCOMOSAIC_TMP", "E:\\res\\tmp")
+    w = extras.dv_cmd("make_examples", "--task", 0)
+    assert w[:4] == ["wsl.exe", "-d", "Ubuntu-24.04", "--"] and "TMPDIR=/mnt/e/res/tmp" in w
+    assert "/mnt/e/OncoMOSAIC_data/runtime/extras-1/deepvariant-linux-x64/deepvariant/bin/dv" in w

@@ -97,8 +97,8 @@ def main(argv: list[str] | None = None) -> int:
                 logging.error("%s", e)
                 return 3
             logging.info("Linux-only tools ready in %s", where)
-            logging.info("STAR, Strelka2, VEP%s",
-                         "; DeepVariant uses Docker or Apptainer" if extras.container_runtime() is None else ", DeepVariant")
+            if a.all:
+                logging.info("%s", extras.ensure_deepvariant())
             return 0
         runtime.ensure([e.strip() for e in (a.engines or "java,rmeth").split(",") if e.strip()])
         logging.info("analysis engines ready in %s", runtime.root())
@@ -144,10 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as e:          # WSL2 refused or restart pending: clear message, no traceback
                 logging.error("%s", e)
                 return 3
-        if "deepvariant" in cfg["dna"]["germline"].get("callers", []) and assays & {"WES", "WGS", "TARGETED"}:
-            why = extras.container_problem()      # check before hours of alignment, not at the calling step
-            if why:
-                logging.error("%s", why)
+        if extras.dv_wanted(cfg, assays):
+            try:
+                logging.info("%s", extras.ensure_deepvariant())
+            except RuntimeError as e:
+                logging.error("%s", e)
                 return 3
         need, have = resources.check_disk(sheet, out)
         logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)

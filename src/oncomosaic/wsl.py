@@ -131,6 +131,41 @@ def active() -> tuple[str, str]:
     return _ACTIVE["distro"], _ACTIVE["root"]
 
 
+def distro_for(data_dir: Path) -> str:
+    """A distribution to run Linux programs in: the user's own, else OncoMOSAIC's private image
+    (imported onto the data drive). Selects it for wrap()."""
+    from . import extras, settings
+    enable_platform()
+    d = user_distro()
+    if d:
+        _ACTIVE.update(distro=d, root=to_linux(extras.root()))
+        return d
+    _import_private(data_dir)
+    settings.put("wsl_distro", DISTRO)
+    _ACTIVE.update(distro=DISTRO, root=OWN_ROOT)
+    return DISTRO
+
+
+def _import_private(data_dir: Path) -> None:
+    from . import extras
+    if own_image_present():
+        return
+    image = next(extras.install("wsl-linux-x64").glob("*.tar*"))
+    target = data_dir / "wsl"
+    target.mkdir(parents=True, exist_ok=True)
+    log.info("Linux tools: no WSL distribution found; importing OncoMOSAIC's small Linux image into %s", target)
+    r = _wsl("--import", DISTRO, str(target), str(image), "--version", "2", timeout=3600)
+    if r.returncode != 0:
+        raise RuntimeError("could not import the OncoMOSAIC WSL image: " + _text(r.stderr))
+    image.unlink(missing_ok=True)              # the imported disk replaces the archive
+
+
+def unpack_cmd(distro: str):
+    """extract_cmd for Reference.install: Linux tar inside the distribution keeps links and modes."""
+    return lambda dest: ["wsl.exe", "-d", distro, "--", "sh", "-c",
+                         f"mkdir -p '{to_linux(dest)}' && tar -x --no-same-owner -C '{to_linux(dest)}'"]
+
+
 def ensure(data_dir: Path) -> str:
     """Make the Linux tools runnable. Returns a one-line description of what is used."""
     from . import extras, settings
@@ -141,9 +176,7 @@ def ensure(data_dir: Path) -> str:
         if not (tools / ".unpacked").exists():
             log.info("Linux tools: using your existing WSL distribution '%s'; unpacking the tools into %s "
                      "(nothing is installed inside the distribution)", d, tools)
-            extras.install("extras-linux-x64", extract_cmd=lambda dest: [
-                "wsl.exe", "-d", d, "--", "sh", "-c",
-                f"mkdir -p '{to_linux(dest)}' && tar -x --no-same-owner -C '{to_linux(dest)}'"])
+            extras.install("extras-linux-x64", extract_cmd=unpack_cmd(d))
             for env in ("main", "strelka"):        # conda-pack: fix prefixes once, Python 3 from 'main'
                 r = _wsl("-d", d, "--", "sh", "-c",
                          f"cd '{to_linux(tools / env)}' && [ ! -e bin/conda-unpack ] || "
@@ -155,15 +188,7 @@ def ensure(data_dir: Path) -> str:
         _ACTIVE.update(distro=d, root=to_linux(tools))
         return f"WSL distribution '{d}' (tools in {tools})"
     # WSL2 is on but there is no distribution at all: import the private image onto the data drive
-    if not own_image_present():
-        image = next(extras.install("wsl-linux-x64").glob("*.tar*"))
-        target = data_dir / "wsl"
-        target.mkdir(parents=True, exist_ok=True)
-        log.info("Linux tools: no WSL distribution found; importing OncoMOSAIC's small Linux image into %s", target)
-        r = _wsl("--import", DISTRO, str(target), str(image), "--version", "2", timeout=3600)
-        if r.returncode != 0:
-            raise RuntimeError("could not import the OncoMOSAIC WSL image: " + _text(r.stderr))
-        image.unlink(missing_ok=True)              # the imported disk replaces the archive
+    _import_private(data_dir)
     settings.put("wsl_distro", DISTRO)
     _ACTIVE.update(distro=DISTRO, root=OWN_ROOT)
     return f"OncoMOSAIC's private WSL image (in {data_dir / 'wsl'})"

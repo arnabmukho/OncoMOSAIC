@@ -252,17 +252,31 @@ def strelka_germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Pa
 
 
 def deepvariant(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -> None:
+    """DeepVariant 1.6.1 with the same three steps and flags as Google's run_deepvariant,
+    from the portable pack (no container)."""
     from .. import extras
+    from ..resources import OS_RESERVE_GB
     d = out / "variants" / "germline" / s.sample
     final = d / f"{s.sample}.deepvariant.vcf.gz"
+    tmp = d / "dv_tmp"
     model = "WGS" if s.assay == "WGS" else "WES"
     regions = _call_regions(r, cfg, d)
+    # one make_examples shard per thread, about 1 GB RAM each
+    shards = max(1, min(int(cfg["threads"]), int(float(cfg["max_memory_gb"]) - OS_RESERVE_GB)))
+    P = extras.path
+    examples = f"{P(tmp)}/make_examples.tfrecord@{shards}.gz"
+    calls = f"{P(tmp)}/call_variants_output.tfrecord.gz"
     r.add(Task(f"deepvariant_{s.sample}", [final], inputs=[bam], cmds=[
         *([regions[1]] if regions else []),
-        lambda: d.mkdir(parents=True, exist_ok=True),
-        extras.deepvariant_cmd([ref.fasta.parent, bam.parent, d],
-                               "--model_type", model, "--ref", ref.fasta, "--reads", bam, "--output_vcf", final,
-                               "--num_shards", cfg["threads"], "--intermediate_results_dir", d / "dv_tmp",
-                               *(["--regions", regions[0]] if regions else [])),
-        [find("bcftools"), "index", "-t", "-f", final]]))
+        lambda: (__import__("shutil").rmtree(tmp, ignore_errors=True), tmp.mkdir(parents=True, exist_ok=True)),
+        lambda: extras.dv_make_examples(shards, tmp / "make_examples.log", "--mode", "calling",
+                                        "--ref", P(ref.fasta), "--reads", P(bam), "--examples", examples,
+                                        "--channels", "insert_size",
+                                        *(["--regions", P(regions[0])] if regions else [])),
+        extras.dv_cmd("call_variants", "--outfile", calls, "--examples", examples,
+                      "--checkpoint", extras.dv_model(model)),
+        extras.dv_cmd("postprocess_variants", "--ref", P(ref.fasta), "--infile", calls, "--outfile", P(final),
+                      "--cpus", shards),
+        [find("bcftools"), "index", "-t", "-f", final],
+        lambda: __import__("shutil").rmtree(tmp, ignore_errors=True)]))
     add_annotation(r, final, cfg, ref, out)

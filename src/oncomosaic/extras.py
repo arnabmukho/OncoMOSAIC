@@ -14,8 +14,7 @@ from . import runtime, wsl
 
 ENVS = {"STAR": "main", "vep": "main", "configureStrelkaSomaticWorkflow.py": "strelka",
         "configureStrelkaGermlineWorkflow.py": "strelka"}
-DV_IMAGE = "google/deepvariant:1.6.1"
-TOOLS_FOR = {"star": "STAR", "strelka2": "configureStrelkaSomaticWorkflow.py", "deepvariant": "run_deepvariant",
+TOOLS_FOR = {"star": "STAR", "strelka2": "configureStrelkaSomaticWorkflow.py", "deepvariant": "dv",
              "vep": "vep"}
 TAG = "extras-1"          # built and published once by .github/workflows/extras.yml (version-independent)
 
@@ -28,53 +27,55 @@ def wanted(cfg: dict, assays: set) -> bool:
                 or (dna and cfg.get("annotation", {}).get("engine") == "vep"))
 
 
-def container_runtime() -> str | None:
-    """apptainer / singularity (HPC) or docker (desktops), for DeepVariant's official image.
-    Docker counts only when this user can reach the daemon (installed is not enough)."""
-    import shutil
-    import subprocess
-    for exe in ("apptainer", "singularity"):
-        if shutil.which(exe):
-            return exe
-    if shutil.which("docker"):
-        try:
-            ok = subprocess.run(["docker", "info"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=60).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
-        return "docker" if ok else None
-    return None
+DV_PACK = "deepvariant-linux-x64"   # portable DeepVariant (no Docker/Apptainer), built by deepvariant-pack.yml
 
 
-def container_problem() -> str:
-    """Plain-language reason DeepVariant cannot start, or '' when it can."""
-    import shutil
-    if container_runtime():
-        return ""
-    if shutil.which("docker"):
-        return ("DeepVariant runs in Docker, which is installed but not usable by this user (the Docker service "
-                "is stopped, or your account is not in the 'docker' group). Fix: sudo systemctl start docker; "
-                "sudo usermod -aG docker $USER; then log out and back in. Or choose HaplotypeCaller / Strelka2.")
-    return ("DeepVariant needs Docker (desktops) or Apptainer/Singularity (HPC), and neither is installed. "
-            "Install one, or choose HaplotypeCaller / Strelka2 for germline calling.")
+def dv_wanted(cfg: dict, assays: set) -> bool:
+    return bool(assays & {"WES", "WGS", "TARGETED"}) and "deepvariant" in cfg["dna"]["germline"].get("callers", [])
 
 
-def deepvariant_cmd(mounts: list, *args) -> list:
-    """run_deepvariant from the official image; every folder in 'mounts' is bound at the same path."""
-    rt = container_runtime()
-    if rt is None:
-        raise RuntimeError(container_problem())
-    dirs = sorted({str(Path(m).resolve()) for m in mounts})
-    if rt == "docker":
-        binds = []
-        for d in dirs:
-            binds += ["-v", f"{d}:{wsl.to_linux(d) if wsl.is_windows() else d}"]
-        conv = [wsl.to_linux(a) if wsl.is_windows() and isinstance(a, (str, os.PathLike)) and ":" in str(a)[1:3]
-                else str(a) for a in args]
-        uid = [] if wsl.is_windows() else ["-u", f"{os.getuid()}:{os.getgid()}"]
-        return ["docker", "run", "--rm", *uid, *binds, DV_IMAGE, "/opt/deepvariant/bin/run_deepvariant", *conv]
-    binds = sum((["-B", d] for d in dirs), [])
-    return [rt, "exec", *binds, f"docker://{DV_IMAGE}", "/opt/deepvariant/bin/run_deepvariant", *map(str, args)]
+def dv_root() -> Path:
+    from .config import data_home
+    return data_home() / "runtime" / TAG / DV_PACK / "deepvariant"
+
+
+def ensure_deepvariant(progress=None) -> str:
+    """Download DeepVariant once (only when it is selected). Runs natively on Linux and in the
+    user's WSL distribution on Windows; nothing is installed system-wide."""
+    if wsl.is_windows():
+        from .config import data_home
+        d = wsl.distro_for(data_home())
+        install(DV_PACK, progress, extract_cmd=wsl.unpack_cmd(d))
+        return f"DeepVariant in WSL distribution '{d}' (files in {dv_root()})"
+    install(DV_PACK, progress)
+    return f"DeepVariant (files in {dv_root()})"
+
+
+def dv_model(model_type: str) -> str:
+    return path(dv_root() / "root" / "opt" / "models" / model_type.lower())
+
+
+def dv_cmd(step: str, *args) -> list:
+    """One DeepVariant step (make_examples | call_variants | postprocess_variants)."""
+    if wsl.is_windows():
+        tmp = [f"TMPDIR={wsl.to_linux(os.environ['ONCOMOSAIC_TMP'])}"] if os.environ.get("ONCOMOSAIC_TMP") else []
+        return wsl.wrap(["/usr/bin/env", *tmp, wsl.to_linux(dv_root() / "bin" / "dv"), step, *args])
+    return [str(dv_root() / "bin" / "dv"), step, *map(str, args)]
+
+
+def dv_make_examples(shards: int, log: Path, *args) -> None:
+    """make_examples in parallel shards (what run_deepvariant does with GNU parallel)."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    procs = []
+    with log.open("wb") as lf:
+        for i in range(shards):
+            procs.append(subprocess.Popen(dv_cmd("make_examples", *args, "--task", i), stdin=subprocess.DEVNULL,
+                                          stdout=lf, stderr=subprocess.STDOUT,
+                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+        codes = [p.wait() for p in procs]
+    if any(codes):
+        raise RuntimeError(f"DeepVariant make_examples failed (exit {max(codes)}): "
+                           + log.read_text("utf-8", "ignore")[-1500:])
 
 
 def root() -> Path:

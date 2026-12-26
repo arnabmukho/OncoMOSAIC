@@ -132,7 +132,7 @@ temporary files on node-local disk. The desktop installers include the same `onc
 |---|---|
 | QC / trimming | FastQC 0.12.1, fastp 0.24.0 |
 | DNA alignment | BWA-MEM 0.7.18 (`-K` fixed), samtools 1.21 fixmate/sort/markdup, GATK 4.6.1.0 BQSR |
-| Germline | GATK HaplotypeCaller with SNP/indel hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum); optional DeepVariant 1.6.1 (official container) and Strelka2 2.9.10 |
+| Germline | GATK HaplotypeCaller with SNP/indel hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum); optional DeepVariant 1.6.1 (Google's official build, packaged to run without Docker; downloaded only when selected) and Strelka2 2.9.10 |
 | Somatic | GATK Mutect2 with gnomAD germline resource, panel of normals, contamination and read-orientation models, FilterMutectCalls; VarScan2 2.4.6; optional Strelka2 2.9.10; consensus of ≥2 callers |
 | Annotation | bcftools 1.21 `csq` (built in) or Ensembl VEP 113 with the GENCODE v50 GFF3 (no 25 GB cache); ClinVar, gnomAD AF; optional MyVariant.info (rsID, CADD, COSMIC) |
 | Mutations | MAF (GDC column layout) per tumor and per cohort; maftools: oncoplot, MAF summary, Ti/Tv, lollipops, VAF, somatic interactions, TMB, TCGA comparison, oncogenic pathways, drug–gene interactions |

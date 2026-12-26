@@ -532,7 +532,7 @@ class Main(QMainWindow):
         l.addWidget(row("Somatic callers", toggles(self.m2, self.vs, self.sk),
                         "Variants called by two or more callers form the consensus set used for the MAF"))
         self.hc = Toggle("HaplotypeCaller"); self.hc.setChecked(True)
-        self.dv = Toggle("DeepVariant ᶜ"); self.skg = Toggle("Strelka2 ᴸ")
+        self.dv = Toggle("DeepVariant ᴸ"); self.skg = Toggle("Strelka2 ᴸ")
         l.addWidget(row("Germline callers", toggles(self.hc, self.dv, self.skg)))
         self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); l.addWidget(row("Minimum VAF", self.minvaf))
         self.gfilter = QComboBox(); self.gfilter.addItems(["hard", "vqsr"]); l.addWidget(row("Germline filtering", self.gfilter))
@@ -543,8 +543,8 @@ class Main(QMainWindow):
         l.addWidget(row("Annotation engine", self.engine))
         self.top = QSpinBox(); self.top.setRange(5, 100); self.top.setValue(c.get("mutations", {}).get("oncoplot_top", 20))
         l.addWidget(row("Oncoplot genes", self.top))
-        l.addWidget(label("ᴸ Linux tool: runs natively on Linux and through WSL2 on Windows (set up automatically on first use). "
-                          "ᶜ DeepVariant runs from Google's official container (Apptainer, Singularity or Docker).", "hint", True))
+        l.addWidget(label("ᴸ Linux tool: runs natively on Linux and through WSL2 on Windows, downloaded automatically the "
+                          "first time it is selected. No Docker or other software needed.", "hint", True))
         if sys.platform.startswith("win"):
             self.wsl_btn = QPushButton("Set up WSL2 for Linux tools")
             self.wsl_btn.setToolTip("Uses your existing WSL Linux (Ubuntu, Debian, ...) if you have one, and only "
