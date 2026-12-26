@@ -209,6 +209,19 @@ def _bgzip_bed(bed, gz: Path) -> None:
     subprocess.run([find("tabix"), "-f", "-p", "bed", str(gz)], check=True)
 
 
+def _plain_bed(bed, out: Path) -> None:
+    import gzip as _g
+    out.parent.mkdir(parents=True, exist_ok=True)
+    op = _g.open if str(bed).endswith(".gz") else open
+    rows = []
+    with op(bed, "rt") as fh:
+        for line in fh:
+            f = line.rstrip("\n").split("\t")
+            if len(f) >= 3 and f[1].isdigit():
+                rows.append((f[0], int(f[1]), int(f[2])))
+    out.write_text("".join(f"{c}\t{a}\t{b}\n" for c, a, b in sorted(rows)))
+
+
 def strelka_somatic(r: Runner, pid: str, tbam: Path, nbam: Path, cfg: dict, ref: Reference, d: Path) -> Path:
     from .. import extras
     run = d / "strelka2"
@@ -260,7 +273,9 @@ def deepvariant(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Path) -
     final = d / f"{s.sample}.deepvariant.vcf.gz"
     tmp = d / "dv_tmp"
     model = "WGS" if s.assay == "WGS" else "WES"
-    regions = _call_regions(r, cfg, d)
+    bed = cfg.get("targets_bed")
+    plain = d / "dv_regions.bed"            # DeepVariant reads a plain .bed (not .bed.gz) for --regions
+    regions = [plain, lambda: _plain_bed(bed, plain)] if bed else []
     # one make_examples shard per thread, about 1 GB RAM each
     shards = max(1, min(int(cfg["threads"]), int(float(cfg["max_memory_gb"]) - OS_RESERVE_GB)))
     P = extras.path

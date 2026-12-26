@@ -164,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
             reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))
     (out / "run_config.json").write_text(json.dumps(cfg, indent=2, default=str))
     pipeline.build(sheet, cfg, reference, out, dry_run=a.dry_run).run()
+    if not a.dry_run and not a.tmp:          # our own scratch folder: leave nothing behind after a good run
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
     logging.info("finished: %s", out)
     return 0
 
