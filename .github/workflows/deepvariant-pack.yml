@@ -43,6 +43,13 @@ jobs:
                   if i.filename == "__main__.py":
                       new = d.replace(b"PYTHON_BINARY = '/usr/bin/python3'", b"PYTHON_BINARY = 'python3'")
                       assert new != d, "stub changed"; d = new
+                      # unpack with Python instead of the host's 'unzip' (missing on minimal systems)
+                      u = b'os.system("unzip -qq " + zip_path + " -d " + dest_dir)'
+                      assert u in d, "unzip call changed"
+                      d = d.replace(u, b'import zipfile as _z; _zf = _z.ZipFile(zip_path); '
+                                       b'[(_zf.extract(_i, dest_dir), ((_i.external_attr >> 16) & 0o7777) and '
+                                       b'os.chmod(os.path.join(dest_dir, _i.filename), (_i.external_attr >> 16) & 0o7777)) '
+                                       b'for _i in _zf.infolist()]')
                   zo.writestr(i, d)
               zo.close()
           PY
