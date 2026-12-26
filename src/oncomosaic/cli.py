@@ -144,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as e:          # WSL2 refused or restart pending: clear message, no traceback
                 logging.error("%s", e)
                 return 3
+        if "deepvariant" in cfg["dna"]["germline"].get("callers", []) and assays & {"WES", "WGS", "TARGETED"}:
+            why = extras.container_problem()      # check before hours of alignment, not at the calling step
+            if why:
+                logging.error("%s", why)
+                return 3
         need, have = resources.check_disk(sheet, out)
         logging.info("disk: peak need %.0f GB, free %.0f GB", need, have)
         if have < need and not a.ignore_disk:

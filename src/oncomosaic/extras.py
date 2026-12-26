@@ -29,20 +29,41 @@ def wanted(cfg: dict, assays: set) -> bool:
 
 
 def container_runtime() -> str | None:
-    """apptainer / singularity (HPC) or docker (desktops), for DeepVariant's official image."""
+    """apptainer / singularity (HPC) or docker (desktops), for DeepVariant's official image.
+    Docker counts only when this user can reach the daemon (installed is not enough)."""
     import shutil
-    for exe in ("apptainer", "singularity", "docker"):
+    import subprocess
+    for exe in ("apptainer", "singularity"):
         if shutil.which(exe):
             return exe
+    if shutil.which("docker"):
+        try:
+            ok = subprocess.run(["docker", "info"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        return "docker" if ok else None
     return None
+
+
+def container_problem() -> str:
+    """Plain-language reason DeepVariant cannot start, or '' when it can."""
+    import shutil
+    if container_runtime():
+        return ""
+    if shutil.which("docker"):
+        return ("DeepVariant runs in Docker, which is installed but not usable by this user (the Docker service "
+                "is stopped, or your account is not in the 'docker' group). Fix: sudo systemctl start docker; "
+                "sudo usermod -aG docker $USER; then log out and back in. Or choose HaplotypeCaller / Strelka2.")
+    return ("DeepVariant needs Docker (desktops) or Apptainer/Singularity (HPC), and neither is installed. "
+            "Install one, or choose HaplotypeCaller / Strelka2 for germline calling.")
 
 
 def deepvariant_cmd(mounts: list, *args) -> list:
     """run_deepvariant from the official image; every folder in 'mounts' is bound at the same path."""
     rt = container_runtime()
     if rt is None:
-        raise RuntimeError("DeepVariant needs Apptainer/Singularity (HPC) or Docker. Install one, or choose "
-                           "HaplotypeCaller / Strelka2 for germline calling.")
+        raise RuntimeError(container_problem())
     dirs = sorted({str(Path(m).resolve()) for m in mounts})
     if rt == "docker":
         binds = []
