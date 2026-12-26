@@ -212,8 +212,8 @@ def s_rna_reps(c: Checks, out: Path):
     sh = sheet("rna_reps", rna_reps())
     rc = yield ["run", sh, "-o", out, "--deg-methods", "deseq2,edger,limma", "--strandedness", "reverse",
                 "--min-mapq", "10", "--fdr", "0.1", "--lfc", "0.5"]
-    for m in ("counts", "tpm", "fpkm"):
-        c.files(f"*{m}*.tsv", 1, "table", 1000)
+    for m in ("raw_counts", "tpm", "fpkm"):          # full gene matrices, not the filtered DEG tables
+        c.files(f"{m}.tsv", 1, "table", 1000)
     for m in ("DESeq2", "edgeR", "limma_voom"):
         c.files(f"{m}_results.tsv", 1, "table", 100); c.files(f"{m}_volcano.png", 1, "png")
     c.files("method_overlap.tsv", 1, "table"); c.files("sample_distance_heatmap.png", 1, "png")
@@ -225,7 +225,7 @@ def s_rna_star(c: Checks, out: Path):
     sh = sheet("rna_star", [("T_RNA", "P", "tumor", "RNA", D / "RNA_T_R1.fastq.gz", D / "RNA_T_R2.fastq.gz", ""),
                             ("N_RNA", "P", "normal", "RNA", D / "RNA_N_R1.fastq.gz", "", "")])
     rc = yield ["run", sh, "-o", out, "--aligner", "star", "--strandedness", "auto", "--deg-methods", "edger"]
-    c.files("*.bam", 2); c.files("*tpm*.tsv", 1, "table", 1000); c.files("edgeR_results.tsv", 1, "table", 1000)
+    c.files("*.bam", 2); c.files("tpm.tsv", 1, "table", 1000); c.files("edgeR_results.tsv", 1, "table", 100)
 
 
 def meth(norm: str, extra: list = ()):
