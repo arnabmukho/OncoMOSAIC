@@ -36,14 +36,15 @@ def sheet(name: str, rows: list[tuple]) -> Path:
 
 
 def halves(src: Path, a: Path, b: Path) -> None:
-    """Split a FASTQ into its first and second half (records kept whole)."""
-    with gzip.open(src, "rt") as fh:
-        recs = fh.read().splitlines()
+    """Split a FASTQ into its first and second half (records kept whole, bytes and LF endings unchanged)."""
+    with gzip.open(src, "rb") as fh:
+        recs = fh.read().split(b"\n")
+    if recs and recs[-1] == b"":
+        recs.pop()
     n = len(recs) // 4
-    with gzip.open(a, "wt") as o:
-        o.write("\n".join(recs[: (n // 2) * 4]) + "\n")
-    with gzip.open(b, "wt") as o:
-        o.write("\n".join(recs[(n // 2) * 4:]) + "\n")
+    for path, part in ((a, recs[: (n // 2) * 4]), (b, recs[(n // 2) * 4: n * 4])):
+        with gzip.open(path, "wb") as o:
+            o.write(b"\n".join(part) + b"\n")
 
 
 def vcf_ok(p: Path) -> tuple[bool, str]:
