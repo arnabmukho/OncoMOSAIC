@@ -36,6 +36,20 @@ jobs:
           python3 - $R/opt/deepvariant/bin $O/opt/deepvariant/bin <<'PY'
           import sys, zipfile
           src, dst = sys.argv[1], sys.argv[2]
+          HELPER = (b"\ndef _ox_unzip(zip_path, dest_dir):\n"
+                    b"  # like 'unzip': files, permissions and symbolic links\n"
+                    b"  import os, stat, zipfile\n"
+                    b"  with zipfile.ZipFile(zip_path) as zf:\n"
+                    b"    for i in zf.infolist():\n"
+                    b"      mode = i.external_attr >> 16\n"
+                    b"      out = os.path.join(dest_dir, i.filename)\n"
+                    b"      if stat.S_ISLNK(mode):\n"
+                    b"        os.makedirs(os.path.dirname(out), exist_ok=True)\n"
+                    b"        os.symlink(zf.read(i).decode(), out)\n"
+                    b"        continue\n"
+                    b"      zf.extract(i, dest_dir)\n"
+                    b"      if mode & 0o7777 and not i.is_dir():\n"
+                    b"        os.chmod(out, mode & 0o7777)\n")
           for t in ("make_examples", "call_variants", "postprocess_variants"):
               zi = zipfile.ZipFile(f"{src}/{t}.zip"); zo = zipfile.ZipFile(f"{dst}/{t}.zip", "w", zipfile.ZIP_DEFLATED)
               for i in zi.infolist():
@@ -46,12 +60,29 @@ jobs:
                       # unpack with Python instead of the host's 'unzip' (missing on minimal systems)
                       u = b'os.system("unzip -qq " + zip_path + " -d " + dest_dir)'
                       assert u in d, "unzip call changed"
-                      d = d.replace(u, b'import zipfile as _z; _zf = _z.ZipFile(zip_path); '
-                                       b'[(_zf.extract(_i, dest_dir), ((_i.external_attr >> 16) & 0o7777) and '
-                                       b'os.chmod(os.path.join(dest_dir, _i.filename), (_i.external_attr >> 16) & 0o7777)) '
-                                       b'for _i in _zf.infolist()]')
+                      d = d.replace(u, b"_ox_unzip(zip_path, dest_dir)")
+                      i0 = d.index(b"\ndef ")
+                      d = d[:i0] + HELPER + d[i0:]
                   zo.writestr(i, d)
               zo.close()
+          PY
+          python3 - $O/opt/deepvariant/bin/make_examples.zip <<'PY'
+          import os, subprocess, sys, tempfile, filecmp
+          z = sys.argv[1]; a = tempfile.mkdtemp(); b = tempfile.mkdtemp()
+          subprocess.run(["unzip", "-qq", z, "-d", a], check=True)
+          src = __import__("zipfile").ZipFile(z).read("__main__.py").decode()
+          ns = {}; exec(src[src.index("def _ox_unzip"):src.index("\ndef ", src.index("def _ox_unzip") + 5)], ns)
+          ns["_ox_unzip"](z, b)
+          def walk(r):
+              out = {}
+              for dp, dn, fn in os.walk(r):
+                  for n in dn + fn:
+                      p = os.path.join(dp, n); k = os.path.relpath(p, r)
+                      out[k] = ("L", os.readlink(p)) if os.path.islink(p) else ("D",) if os.path.isdir(p) else ("F", os.stat(p).st_mode & 0o777, open(p, "rb").read())
+              return out
+          A, B = walk(a), walk(b)
+          assert A == B, f"python unzip differs from unzip: {sorted(set(A) ^ set(B))[:5]} {[k for k in A if k in B and A[k] != B[k]][:5]}"
+          print("python unpack == unzip:", len(A), "entries,", sum(v[0] == "L" for v in A.values()), "symlinks")
           PY
           # absolute symlinks -> relative (so the folder can live anywhere and passes safe extraction)
           find $O -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$O$t")" "$l";; esac; done
