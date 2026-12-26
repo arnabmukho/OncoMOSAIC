@@ -55,13 +55,14 @@ jobs:
           # Python 3.8 + TensorFlow from the DeepVariant image, run through the image's own loader and glibc.
           H=\$(cd "\$(dirname "\$0")/.." && pwd); R="\$H/root"
           unset LD_LIBRARY_PATH LD_PRELOAD PYTHONSTARTUP
-          export PYTHONNOUSERSITE=1 PYTHONHOME="\$R/usr" PYTHONPATH="\$R/usr/local/lib/python3.8/dist-packages:\$R/usr/lib/python3/dist-packages"
+          export PYTHONNOUSERSITE=1 PYTHONHOME="\$R/usr" PYTHONPATH="\${PYTHONPATH:+\$PYTHONPATH:}\$R/usr/local/lib/python3.8/dist-packages:\$R/usr/lib/python3/dist-packages"
           exec "\$R/$LD" --library-path "\$R/usr/lib/x86_64-linux-gnu:\$R/usr/local/lib" "\$R/usr/bin/python3.8" "\$@"
           SH
           cat > $B/bin/dv <<'SH'
           #!/bin/sh
           # dv make_examples|call_variants|postprocess_variants [args]   (models: $H/root/opt/models/{wes,wgs})
           H=$(cd "$(dirname "$0")/.." && pwd); T=$1; shift
+          unset PYTHONPATH PYTHONHOME
           PATH="$H/bin:$PATH"; export PATH
           exec "$H/bin/python3" "$H/root/opt/deepvariant/bin/$T.zip" "$@"
           SH
@@ -70,6 +71,7 @@ jobs:
           find $O -type l ! -exec test -e {} \; -print | head -20 > $RUNNER_TEMP/broken.txt; echo "broken links: $(wc -l < $RUNNER_TEMP/broken.txt)"; head $RUNNER_TEMP/broken.txt
           du -sh $B $O/usr/lib/x86_64-linux-gnu $O/usr/local/lib/python3.8 $O/usr/lib/python3*
           $B/bin/python3 -c "import tensorflow as tf, sys; print('TF', tf.__version__, sys.prefix)"
+          unzip -p $O/opt/deepvariant/bin/call_variants.zip __main__.py | sed -n 95,200p
       - name: test data (DeepVariant quickstart)
         run: |
           set -e; D=$RUNNER_TEMP/qs; mkdir -p $D; cd $D
@@ -89,24 +91,29 @@ jobs:
           cat > $RUNNER_TEMP/run.sh <<'SH'
           set -e; B=$1; D=$2; M=$3; tag=$4; m=$(echo $M | tr A-Z a-z); W=$D/w_${tag}_$M; rm -rf $W; mkdir -p $W
           export TMPDIR=$W
+          pids=""
           for i in 0 1; do "$B/bin/dv" make_examples --mode calling --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --reads $D/NA12878_S1.chr20.10_10p1mb.bam \
-            --examples "$W/make_examples.tfrecord@2.gz" --channels insert_size --regions chr20:10,000,000-10,010,000 --task $i & done; wait
-          "$B/bin/dv" call_variants --outfile $W/cv.tfrecord.gz --examples "$W/make_examples.tfrecord@2.gz" --checkpoint $B/root/opt/models/$m
-          "$B/bin/dv" postprocess_variants --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --infile $W/cv.tfrecord.gz --outfile $D/out.$tag.$M.vcf.gz --cpus 2
+            --examples "$W/make_examples.tfrecord@2.gz" --channels insert_size --regions chr20:10,000,000-10,010,000 --task $i > $W/me$i.log 2>&1 & pids="$pids $!"; done
+          for p in $pids; do wait $p || { echo "make_examples failed"; tail -30 $W/me*.log; exit 1; }; done
+          "$B/bin/dv" call_variants --outfile $W/cv.tfrecord.gz --examples "$W/make_examples.tfrecord@2.gz" --checkpoint $B/root/opt/models/$m > $W/cv.log 2>&1 || { tail -40 $W/cv.log; exit 1; }
+          "$B/bin/dv" postprocess_variants --ref $D/ucsc.hg19.chr20.unittest.fasta.gz --infile $W/cv.tfrecord.gz --outfile $D/out.$tag.$M.vcf.gz --cpus 2 > $W/pp.log 2>&1 || { tail -40 $W/pp.log; exit 1; }
+          echo "OK $tag $M"
           SH
           sed -i 's/^          //' $RUNNER_TEMP/run.sh
-          for M in WGS WES; do sh $RUNNER_TEMP/run.sh $B $D $M host 2>&1 | tail -3; done
+          for M in WGS WES; do sh $RUNNER_TEMP/run.sh $B $D $M host; done
           for img in rockylinux:8 ubuntu:24.04 debian:12-slim; do
             t=$(echo $img | tr ':.' '__')
-            docker run --rm -u $(id -u):$(id -g) -v $B:$B -v $D:$D -v $RUNNER_TEMP/run.sh:/run.sh $img sh -c "sh /run.sh $B $D WGS $t" 2>&1 | tail -2
+            docker run --rm -u $(id -u):$(id -g) -v $B:$B -v $D:$D -v $RUNNER_TEMP/run.sh:/run.sh $img sh /run.sh $B $D WGS $t
           done
       - name: identical to the official container
         run: |
           set -e; D=$RUNNER_TEMP/qs; cd $D
           body() { zcat "$1" | grep -v '^##'; }
           for M in WGS WES; do echo "$M: $(body ref.$M.vcf.gz | grep -vc '^#') calls"; done
-          for f in out.*.vcf.gz; do M=${f##*.}; M=$(echo $f | sed 's/.*\.\(W[GE]S\)\.vcf\.gz/\1/')
+          n=0
+          for f in out.*.vcf.gz; do M=$(echo $f | sed 's/.*\.\(W[GE]S\)\.vcf\.gz/\1/'); n=$((n+1))
             if diff <(body ref.$M.vcf.gz) <(body $f) > /dev/null; then echo "IDENTICAL $f"; else echo "DIFFERENT $f"; diff <(body ref.$M.vcf.gz) <(body $f) | head; exit 1; fi; done
+          [ $n -eq 5 ] || { echo "expected 5 outputs, got $n"; exit 1; }
           diff <(zcat ref.WGS.vcf.gz | grep '^##' | grep -v -i 'command\|source=') <(zcat out.host.WGS.vcf.gz | grep '^##' | grep -v -i 'command\|source=') && echo "headers match"
       - name: package (xz) and check safe extraction like the app does
         run: |
