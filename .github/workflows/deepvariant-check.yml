@@ -1,0 +1,28 @@
+name: deepvariant-check
+on: {workflow_dispatch: {}}
+permissions: {contents: read, actions: read}
+env: {GH_TOKEN: "${{ github.token }}"}
+jobs:
+  dv:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: fetch built tools
+        run: |
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-linux-x64 -D tools && chmod -R +x tools/bin tools/jre/bin
+      - run: pip install .
+      - name: example exome with DeepVariant (Docker)
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_HOME="$RUNNER_TEMP/home"
+          oncomosaic example --dir "$RUNNER_TEMP/ex"
+          cd "$RUNNER_TEMP/ex" && awk -F, 'NR==1 || /WES/' samplesheet.csv > wes.csv && cat wes.csv
+          oncomosaic run wes.csv -o "$RUNNER_TEMP/res" --mode germline --germline-callers haplotypecaller,deepvariant --threads 4 --no-deg
+      - if: always()
+        run: for f in "$RUNNER_TEMP"/res/logs/deepvariant_*.log; do echo "== $f"; tail -80 "$f"; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: dv-logs, path: "${{ runner.temp }}/res/logs"}
