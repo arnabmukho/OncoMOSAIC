@@ -23,7 +23,7 @@ dna:
   germline:
     caller: haplotypecaller
     callers: [haplotypecaller]   # any of haplotypecaller | deepvariant | strelka2 (last two: Linux / WSL2)
-    filter: hard                 # hard | vqsr (vqsr needs >=30 WES / 1 WGS samples)
+    filter: hard                 # GATK hard filters (QD, FS, MQ, SOR, MQRankSum, ReadPosRankSum)
   somatic:
     callers: [mutect2, varscan2] # any of mutect2 | varscan2 | strelka2 (Linux / WSL2); consensus = called by >= 2
     min_vaf: 0.05

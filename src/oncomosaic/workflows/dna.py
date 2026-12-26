@@ -1,6 +1,7 @@
 """WES / WGS / targeted: BWA-MEM -> sort -> markdup -> BQSR -> germline & somatic calling."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from ..reference import Reference
@@ -15,6 +16,13 @@ def gatk(cfg: dict, *args) -> list:
     mem = plan(cfg).java_heap_gb
     jar = java_jar("gatk-package-local.jar")
     return [jar[0], f"-Xmx{mem}g", *jar[1:], *args]      # temp: -Djava.io.tmpdir (GATK and Picard default)
+
+log = logging.getLogger(__name__)
+
+
+def _rm(*paths) -> None:
+    for p in paths:
+        Path(p).unlink(missing_ok=True)
 
 
 def intervals(cfg: dict) -> list:
@@ -36,15 +44,22 @@ def align(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
     # output is byte-identical regardless of thread count or platform.
     bwa = [find("bwa"), "mem", "-t", b.align_threads, "-K", cfg["dna"]["bwa_batch_size"], "-Y", "-R", rg,
            ref.bwa_index, t1] + ([t2] if t2 else [])
-    r.add(Task(f"bwa_{s.sample}", [srt], inputs=[t1] + ([t2] if t2 else []), temp=[srt], cmds=[
+    dedup, bqsr = cfg["dna"].get("mark_duplicates", True), cfg["dna"]["bqsr"]
+    # only intermediate BAMs are temporary; the last one in the chain is the sample's result
+    r.add(Task(f"bwa_{s.sample}", [srt], inputs=[t1] + ([t2] if t2 else []),
+               temp=[srt] if (dedup or bqsr) else [], cmds=[
         Pipe([bwa,
               [st, "fixmate", "-m", "-u", "-", "-"],
               [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", adir / "tmp",
-               "-o", srt, "-"]])]))
-    r.add(Task(f"markdup_{s.sample}", [md], inputs=[srt], temp=[md], cmds=[
-        [st, "markdup", "-@", th, "-s", "-f", adir / "markdup.stats.txt", srt, md],
-        [st, "index", md]]))
-    if not cfg["dna"]["bqsr"]:
+               "-o", srt, "-"]]),
+        *([] if dedup else [[st, "index", srt]])]))
+    if dedup:
+        r.add(Task(f"markdup_{s.sample}", [md], inputs=[srt], temp=[md] if bqsr else [], cmds=[
+            [st, "markdup", "-@", th, "-s", "-f", adir / "markdup.stats.txt", srt, md],
+            [st, "index", md]]))
+    else:
+        md = srt                                  # --no-markdup: the sorted BAM goes straight on
+    if not bqsr:
         return md
     table = adir / f"{s.sample}.recal.table"
     final = adir / f"{s.sample}.bam"
@@ -126,8 +141,13 @@ def somatic(r: Runner, t, tbam: Path, n, nbam: Path | None, cfg: dict, ref: Refe
             gatk(cfg, "FilterMutectCalls", "-R", ref.fasta, "-V", raw, "-O", final,
                  "--contamination-table", d / "contamination.table",
                  "--tumor-segmentation", d / "segments.table",
-                 "--ob-priors", d / "orientation.tar.gz")]))
+                 "--ob-priors", d / "orientation.tar.gz"),
+            *([] if cfg.get("keep_intermediates") else [lambda: _rm(
+                f1r2, d / "orientation.tar.gz", pile_t, d / "normal.pileups.table",
+                raw, Path(f"{raw}.tbi"), Path(f"{raw}.stats"))])]))
         produced.append(final)
+    if not nbam and set(callers) & {"varscan2", "strelka2"}:
+        log.warning("%s: no matched normal, so only Mutect2 runs (VarScan2 and Strelka2 need a normal)", t.sample)
     if "varscan2" in callers and nbam:
         vs = java_jar("VarScan.jar")
         st = find("samtools")
@@ -241,7 +261,8 @@ def strelka_somatic(r: Runner, pid: str, tbam: Path, nbam: Path, cfg: dict, ref:
         [bcf, "concat", "-a", "-Oz", "-o", d / "strelka2.concat.vcf.gz", snv, ind],
         [bcf, "sort", "-T", sort_tmp(), "-Oz", "-o", final, d / "strelka2.concat.vcf.gz"],
         [bcf, "index", "-t", "-f", final],
-        lambda: (d / "strelka2.concat.vcf.gz").unlink(missing_ok=True)]))
+        lambda: (d / "strelka2.concat.vcf.gz").unlink(missing_ok=True),
+        *([] if cfg.get("keep_intermediates") else [lambda: __import__("shutil").rmtree(run, ignore_errors=True)])]))
     return final
 
 
@@ -260,7 +281,8 @@ def strelka_germline(r: Runner, s, bam: Path, cfg: dict, ref: Reference, out: Pa
                    *(["--callRegions", regions[0]] if regions else [])),
         extras.cmd_python("strelka") + [extras.path(run / "runWorkflow.py"), "-m", "local", "-j", cfg["threads"]],
         [bcf, "view", "-f", "PASS", "-Oz", "-o", final, run / "results" / "variants" / "variants.vcf.gz"],
-        [bcf, "index", "-t", "-f", final]]))
+        [bcf, "index", "-t", "-f", final],
+        *([] if cfg.get("keep_intermediates") else [lambda: __import__("shutil").rmtree(run, ignore_errors=True)])]))
     add_annotation(r, final, cfg, ref, out)
 
 

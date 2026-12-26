@@ -124,6 +124,23 @@ def card(title=None, accent=None, hint=None):
     return f, v
 
 
+
+def num_only(edit, lo: float, hi: float) -> None:
+    """Accept only numbers in [lo, hi]; a comma is read as a decimal point."""
+    from PySide6.QtCore import QLocale
+    from PySide6.QtGui import QDoubleValidator
+    v = QDoubleValidator(lo, hi, 6, edit)
+    v.setNotation(QDoubleValidator.StandardNotation); v.setLocale(QLocale.c())
+    edit.setValidator(v)
+    edit.textEdited.connect(lambda t, e=edit: e.setText(t.replace(",", ".")) if "," in t else None)
+
+
+def num(edit, default: float) -> float:
+    try:
+        return float(edit.text().replace(",", "."))
+    except ValueError:
+        return default
+
 class ResponsiveGrid(QWidget):
     """Two columns of cards on wide windows, one column on narrow ones (laptops, 125-150% scaling)."""
     def __init__(self, breakpoint=1080):
@@ -534,8 +551,7 @@ class Main(QMainWindow):
         self.hc = Toggle("HaplotypeCaller"); self.hc.setChecked(True)
         self.dv = Toggle("DeepVariant ᴸ"); self.skg = Toggle("Strelka2 ᴸ")
         l.addWidget(row("Germline callers", toggles(self.hc, self.dv, self.skg)))
-        self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); l.addWidget(row("Minimum VAF", self.minvaf))
-        self.gfilter = QComboBox(); self.gfilter.addItems(["hard", "vqsr"]); l.addWidget(row("Germline filtering", self.gfilter))
+        self.minvaf = QLineEdit(str(c["dna"]["somatic"]["min_vaf"])); num_only(self.minvaf, 0, 1); l.addWidget(row("Minimum VAF", self.minvaf))
         self.bqsr = Toggle("Base quality recalibration"); self.bqsr.setChecked(c["dna"]["bqsr"]); l.addWidget(self.bqsr)
         self.tonly = Toggle("Allow tumor-only calling"); self.tonly.setChecked(True); l.addWidget(self.tonly)
         self.annot = Toggle("Annotate variants, build MAF and oncoplot"); self.annot.setChecked(True); l.addWidget(self.annot)
@@ -569,14 +585,14 @@ class Main(QMainWindow):
                         "Groups come from the samplesheet 'condition' column, else tumor vs normal"))
         g = c["rna"]["deg"]
         self.degref = QLineEdit(g["reference_group"]); l.addWidget(row("Reference group", self.degref))
-        self.fdr = QLineEdit(str(g["fdr"])); l.addWidget(row("FDR", self.fdr))
-        self.lfc = QLineEdit(str(g["min_abs_log2fc"])); l.addWidget(row("Min |log2 FC|", self.lfc))
+        self.fdr = QLineEdit(str(g["fdr"])); num_only(self.fdr, 0, 1); l.addWidget(row("FDR", self.fdr))
+        self.lfc = QLineEdit(str(g["min_abs_log2fc"])); num_only(self.lfc, 0, 20); l.addWidget(row("Min |log2 FC|", self.lfc))
         l.addWidget(label("Outputs: counts, TPM, FPKM; DEG tables, volcano, MA, PCA and heatmaps.", "hint", True))
         grid.add(f, 1, 0)
 
         f, l = card("Epigenome: 450K · EPIC · EPICv2", METH)
         self.norm = QComboBox(); self.norm.addItems(["noob", "funnorm", "quantile", "swan"]); l.addWidget(row("Normalisation", self.norm))
-        self.detp = QLineEdit(str(c["methylation"]["detection_p"])); l.addWidget(row("Detection P", self.detp))
+        self.detp = QLineEdit(str(c["methylation"]["detection_p"])); num_only(self.detp, 0, 1); l.addWidget(row("Detection P", self.detp))
         self.mask = Toggle("Mask SNP and cross-reactive probes"); self.mask.setChecked(True); l.addWidget(self.mask)
         self.dropxy = Toggle("Remove chrX / chrY probes"); l.addWidget(self.dropxy)
         grid.add(f, 2, 0)
@@ -609,12 +625,12 @@ class Main(QMainWindow):
             "targets_bed": self.bed.text().strip() or None, "interval_padding": self.padding.value(),
             "qc": {"fastp": {"qualified_quality_phred": self.minq.value(), "length_required": self.minlen.value()}},
             "dna": {"bqsr": self.bqsr.isChecked(),
-                    "germline": {"filter": self.gfilter.currentText(),
+                    "germline": {"filter": "hard",
                                  "callers": [n for n, b in (("haplotypecaller", self.hc), ("deepvariant", self.dv),
                                                             ("strelka2", self.skg)) if b.isChecked()] or ["haplotypecaller"]},
                     "somatic": {"callers": [n for n, b in (("mutect2", self.m2), ("varscan2", self.vs),
-                                                           ("strelka2", self.sk)) if b.isChecked()],
-                                "tumor_only_allowed": self.tonly.isChecked(), "min_vaf": float(self.minvaf.text())}},
+                                                           ("strelka2", self.sk)) if b.isChecked()] or ["mutect2"],
+                                "tumor_only_allowed": self.tonly.isChecked(), "min_vaf": num(self.minvaf, 0.05)}},
             "annotation": {"enabled": self.annot.isChecked(), "online": self.online.isChecked(),
                            "engine": "vep" if self.engine.currentIndex() == 1 else "csq"},
             "mutations": {"oncoplot_top": self.top.value()},
@@ -624,8 +640,8 @@ class Main(QMainWindow):
                             "methods": [n for n, t in (("deseq2", self.deseq), ("edger", self.edger), ("limma", self.limma))
                                         if t.isChecked()] or ["edger"],
                             "reference_group": self.degref.text().strip() or "normal",
-                            "fdr": float(self.fdr.text()), "min_abs_log2fc": float(self.lfc.text())}},
-            "methylation": {"normalization": self.norm.currentText(), "detection_p": float(self.detp.text()),
+                            "fdr": num(self.fdr, 0.05), "min_abs_log2fc": num(self.lfc, 1.0)}},
+            "methylation": {"normalization": self.norm.currentText(), "detection_p": num(self.detp, 0.01),
                             "mask_probes": self.mask.isChecked(), "drop_xy_probes": self.dropxy.isChecked()},
         }
 

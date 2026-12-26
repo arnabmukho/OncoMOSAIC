@@ -25,14 +25,31 @@ if (!any(qc$pass)) stop("all samples failed detection-P QC")
 rg <- rg[, qc$pass]; p <- p[, qc$pass, drop = FALSE]
 
 # --- normalisation ---
+# Funnorm and quantile predict sex with minfi's k-means step, which fails for very small sets
+# (e.g. one male + one female). Then minfi's own first-pass rule is used instead:
+# median(chrY CN) - median(chrX CN) < -2 => female.
+simple_sex <- function(rg) {
+  gm <- mapToGenome(preprocessRaw(rg)); cn <- getCN(gm); ch <- as.character(seqnames(gm))
+  x <- matrixStats::colMedians(cn[ch == "chrX", , drop = FALSE], na.rm = TRUE)
+  y <- matrixStats::colMedians(cn[ch == "chrY", , drop = FALSE], na.rm = TRUE)
+  ifelse(y - x < -2, "F", "M")
+}
+with_sex <- function(f) tryCatch(f(NULL), error = function(e) {
+  message("minfi sex prediction failed (", conditionMessage(e), "); using the median chrY - chrX rule")
+  f(simple_sex(rg))
+})
+used <- norm
 if (norm == "funnorm" && ncol(rg) >= 2) {
-  gr <- preprocessFunnorm(rg, verbose = FALSE)
+  gr <- with_sex(function(sx) preprocessFunnorm(rg, sex = sx, verbose = FALSE))
+  beta <- getBeta(gr); mval <- getM(gr)
+} else if (norm == "quantile") {
+  gr <- with_sex(function(sx) preprocessQuantile(rg, sex = sx, verbose = FALSE))
   beta <- getBeta(gr); mval <- getM(gr)
 } else {
+  if (norm == "funnorm") { used <- "noob (funnorm needs >= 2 samples)"; message("funnorm needs at least 2 samples; using noob") }
   ms <- switch(norm, noob = preprocessNoob(rg), funnorm = preprocessNoob(rg),
-               quantile = NULL, swan = preprocessSWAN(rg), stop("unknown normalisation: ", norm))
-  if (norm == "quantile") { gr <- preprocessQuantile(rg, verbose = FALSE); beta <- getBeta(gr); mval <- getM(gr) }
-  else { beta <- getBeta(ms, type = "Illumina"); mval <- getM(ms) }
+               swan = preprocessSWAN(rg), stop("unknown normalisation: ", norm))
+  beta <- getBeta(ms, type = "Illumina"); mval <- getM(ms)
 }
 
 # --- probe filtering: detection P, hg38 masks (SNP / cross-reactive / non-unique), sex chromosomes ---
@@ -57,7 +74,7 @@ out <- function(m, f) fwrite(data.table(probe = keep, chr = ann$CpG_chrm, pos_hg
                                         round(m[keep, , drop = FALSE], 6)), file.path(outdir, f), sep = "\t", eol = "\n")
 out(beta, "beta_values.tsv")
 out(mval, "m_values.tsv")
-writeLines(c(paste("array:", arr), "genome: GRCh38", paste("normalisation:", norm),
+writeLines(c(paste("array:", arr), "genome: GRCh38", paste("normalisation:", used),
              paste("probes_kept:", length(keep)), paste("samples:", ncol(beta)),
              paste("R:", R.version.string), paste("minfi:", packageVersion("minfi"))),
            con <- file(file.path(outdir, "summary.txt"), "wb"), sep = "\n"); close(con)

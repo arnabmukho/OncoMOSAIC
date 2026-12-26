@@ -5,6 +5,7 @@ never asks for more than the machine has. None of these settings change results:
 counts, sort buffers, Java heaps and memory-mapped indexes only affect speed."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,7 +44,8 @@ def plan(cfg: dict) -> Budget:
     # Each BWA thread holds roughly 250 MB of working buffers on top of the index.
     align_threads = max(1, min(th, int(max(1.0, ram - BWA_INDEX_GB - OS_RESERVE_GB) / 0.25)))
     return Budget(ram, th, low, sort_mem, sort_threads, heap,
-                  hisat2_mmap=ram < HISAT2_INDEX_GB + 2.5, align_threads=align_threads)
+                  hisat2_mmap=ram < HISAT2_INDEX_GB + 2.5 and os.name != "nt",   # Windows HISAT2 has no --mm
+                  align_threads=align_threads)
 
 
 # ---------------------------------------------------------------- disk planning

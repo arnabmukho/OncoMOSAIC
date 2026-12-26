@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import os
 import pytest
 
 from oncomosaic import pipeline, samplesheet
@@ -98,7 +99,7 @@ def test_low_memory_budget():
     b = plan({"max_memory_gb": 8, "threads": 8})
     assert b.low_memory and b.sort_mem_mb >= 128 and b.java_heap_gb <= 6 and b.hisat2_mmap is False
     b4 = plan({"max_memory_gb": 4, "threads": 4})
-    assert b4.hisat2_mmap and b4.java_heap_gb >= 1 and b4.align_threads >= 1
+    assert b4.hisat2_mmap == (os.name != "nt") and b4.java_heap_gb >= 1 and b4.align_threads >= 1   # Windows HISAT2 has no --mm
     big = plan({"max_memory_gb": 64, "threads": 32})
     assert not big.low_memory and big.java_heap_gb == 16
 

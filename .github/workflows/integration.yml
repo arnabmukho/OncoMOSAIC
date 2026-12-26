@@ -76,12 +76,84 @@ jobs:
             results/**/*.maf
             results/**/*.annotated.tsv
             results/rna/matrices
+  options:
+    # every pipeline option on real data; Linux runs the Linux / WSL-only tools too
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-22.04, windows-2022]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/download-artifact@v4
+        with: {name: testdata, path: testdata}
+      - name: fetch built tools and R runtime
+        run: |
+          plat=$([ "$RUNNER_OS" = Windows ] && echo windows || echo linux)
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-$plat-x64 -D tools
+          rid=$(gh run list -w r-runtime -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $rid -n r-runtime-$plat-x64 -D rt && tar -xzf rt/r-runtime-$plat-x64.tar.gz
+          [ "$RUNNER_OS" = Windows ] || chmod -R +x tools/bin tools/jre/bin tools/R/lib/R/bin
+      - run: pip install .
+      - name: install reference (core, bwa, hisat2)
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref" ONCOMOSAIC_HOME="${RUNNER_TEMP}/home"
+          oncomosaic reference --packs core,bwa,hisat2
+      - name: all options
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref" ONCOMOSAIC_HOME="${RUNNER_TEMP}/home"
+          python tests/integration/options.py testdata "${RUNNER_TEMP}/opt" wgs_nobed all_callers tumor_only rna_reps meth_noob meth_funnorm meth_quantile meth_swan meth_options cli
+      - if: always()
+        run: cp "${RUNNER_TEMP}/opt/options-report.json" "options-${{ runner.os }}.json" || true; mkdir -p optlogs; cp "${RUNNER_TEMP}"/opt/*.log optlogs/ 2>/dev/null || true; for d in "${RUNNER_TEMP}"/opt/*/logs; do n=$(basename $(dirname "$d")); mkdir -p optlogs/$n; cp "$d"/*.log optlogs/$n/ 2>/dev/null || true; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "options-${{ runner.os }}", path: "options-*.json\noptlogs"}
+  options-star:
+    # STAR builds its GRCh38 index once (sparse suffix array on a 16 GB runner, plus swap)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/download-artifact@v4
+        with: {name: testdata, path: testdata}
+      - name: swap and disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 24G /mnt/swap2 && sudo chmod 600 /mnt/swap2 && sudo mkswap /mnt/swap2 && sudo swapon /mnt/swap2
+          free -g; df -h / /mnt
+      - name: fetch built tools and R runtime
+        run: |
+          id=$(gh run list -w build-tools -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -n tools-linux-x64 -D tools
+          rid=$(gh run list -w r-runtime -s success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $rid -n r-runtime-linux-x64 -D rt && tar -xzf rt/r-runtime-linux-x64.tar.gz
+          chmod -R +x tools/bin tools/jre/bin tools/R/lib/R/bin
+      - run: pip install .
+      - name: STAR scenario
+        run: |
+          export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF=/mnt/ref ONCOMOSAIC_HOME=/mnt/home
+          sudo mkdir -p /mnt/ref /mnt/home /mnt/opt && sudo chown $USER /mnt/ref /mnt/home /mnt/opt
+          oncomosaic reference --packs core
+          python tests/integration/options.py testdata /mnt/opt rna_star
+      - if: always()
+        run: mkdir -p optlogs && cp /mnt/opt/*.log optlogs/ 2>/dev/null; cp -r /mnt/opt/rna_star/logs optlogs/ 2>/dev/null; cp /mnt/opt/options-report.json options-star.json 2>/dev/null; true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: options-star, path: "options-star.json\noptlogs"}
   compare:
-    needs: run
+    needs: [run, options, options-star]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
-        with: {pattern: results-*}
+        with: {pattern: "*"}
       - name: Linux vs Windows outputs must be identical
         run: |
           python3 - <<'PY'
@@ -91,5 +163,21 @@ jobs:
           diff = [k for k in set(a["checksums"]) | set(b["checksums"]) if a["checksums"].get(k) != b["checksums"].get(k)]
           print(f"{len(a['checksums'])} output files compared; {len(diff)} differ")
           for k in sorted(diff): print("DIFF", k)
-          raise SystemExit(1 if diff else 0)
+          # all-options scenarios: every scenario passed, and shared outputs identical across systems
+          bad = list(diff)
+          for f in ("options-Linux/options-Linux.json", "options-Windows/options-Windows.json", "options-star/options-star.json"):
+              r = json.load(open(f))
+              for n, v in r["scenarios"].items():
+                  print(f"{f.split('/')[0]:16} {n:15} {v['status']}")
+                  if v["status"] == "FAIL": bad.append(f"{f}:{n}")
+          L = json.load(open("options-Linux/options-Linux.json"))["checksums"]
+          W = json.load(open("options-Windows/options-Windows.json"))["checksums"]
+          linux_only = ("deepvariant", "strelka2", "all_callers/", "rna_star/")
+          online = lambda k: k.startswith("wgs_nobed/") and "annotated" in k     # MyVariant.info answers can change
+          keys = [k for k in set(L) | set(W) if not any(x in k for x in linux_only) and not online(k)]
+          od = [k for k in keys if L.get(k) != W.get(k)]
+          print(f"all-options: {len(keys)} shared output files compared; {len(od)} differ")
+          for k in sorted(od): print("DIFF", k)
+          bad += od
+          raise SystemExit(1 if bad else 0)
           PY

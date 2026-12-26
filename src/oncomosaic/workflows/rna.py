@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import gzip
 import re
 from collections import defaultdict
@@ -40,7 +41,7 @@ def add(r: Runner, s, cfg: dict, ref: Reference, out: Path) -> Path:
         # HISAT2 streams into sort (no SAM on disk). --reorder keeps output order equal to input
         # order => thread-independent; --mm memory-maps the index on low-RAM machines (same result).
         r.add(Task(f"hisat2_{s.sample}", [bam], inputs=[p for p in (t1, t2) if p], cmds=[
-            Pipe([[find("hisat2"), "-p", th, *(["--mm"] if b.hisat2_mmap else []), "--reorder", "--seed", cfg["seed"],
+            Pipe([[find("hisat2"), "-p", th, *(["--mm"] if b.hisat2_mmap and os.name != "nt" else []), "--reorder", "--seed", cfg["seed"],
                    "--no-unal", "--rg-id", s.sample, "--rg", f"SM:{s.sample}", "-x", ref.hisat2_index, *reads,
                    "--summary-file", d / "hisat2.summary.txt"],
                   [st, "sort", "-@", b.sort_threads, "-m", f"{b.sort_mem_mb}M", "-T", d / "tmp", "-o", bam, "-"]]),
