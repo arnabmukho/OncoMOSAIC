@@ -28,4 +28,3 @@ where = ["src"]
 oncomosaic = ["data/*.yaml", "data/*.png", "data/*.fa", "rscripts/*.R"]
 
 [tool.pytest.ini_options]
-addopts = "--basetemp=.work/pytest"
