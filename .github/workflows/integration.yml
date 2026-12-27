@@ -109,10 +109,10 @@ jobs:
           export ONCOMOSAIC_TOOLS="$PWD/tools" ONCOMOSAIC_REF="${RUNNER_TEMP}/ref" ONCOMOSAIC_HOME="${RUNNER_TEMP}/home"
           python tests/integration/options.py testdata "${RUNNER_TEMP}/opt" wgs_nobed all_callers tumor_only rna_reps meth_noob meth_funnorm meth_quantile meth_swan meth_options cli
       - if: always()
-        run: cp "${RUNNER_TEMP}/opt/options-report.json" "options-${{ runner.os }}.json" || true; mkdir -p optlogs; cp "${RUNNER_TEMP}"/opt/*.log optlogs/ 2>/dev/null || true; for d in "${RUNNER_TEMP}"/opt/*/logs; do n=$(basename $(dirname "$d")); mkdir -p optlogs/$n; cp "$d"/*.log optlogs/$n/ 2>/dev/null || true; done
+        run: cp "${RUNNER_TEMP}/opt/options-report.json" "options-${{ runner.os }}.json" || true; mkdir -p optlogs; cp "${RUNNER_TEMP}"/opt/*.log optlogs/ 2>/dev/null || true; for d in "${RUNNER_TEMP}"/opt/*/logs; do n=$(basename $(dirname "$d")); mkdir -p optlogs/$n; cp "$d"/*.log optlogs/$n/ 2>/dev/null || true; done; for d in "${RUNNER_TEMP}"/opt/*/rna/deg; do [ -d "$d" ] || continue; n=$(basename $(dirname $(dirname "$d"))); mkdir -p optdeg/$n; cp "$d"/*.tsv optdeg/$n/; done
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: "options-${{ runner.os }}", path: "options-*.json\noptlogs"}
+        with: {name: "options-${{ runner.os }}", path: "options-*.json\noptlogs\noptdeg"}
   options-star:
     # STAR builds its GRCh38 index once (sparse suffix array on a 16 GB runner, plus swap)
     needs: prepare
@@ -152,6 +152,8 @@ jobs:
     needs: [run, options, options-star]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: {path: src}
       - uses: actions/download-artifact@v4
         with: {pattern: "*"}
       - name: Linux vs Windows outputs must be identical
@@ -174,8 +176,17 @@ jobs:
           W = json.load(open("options-Windows/options-Windows.json"))["checksums"]
           linux_only = ("deepvariant", "strelka2", "all_callers/", "rna_star/")
           online = lambda k: k.startswith("wgs_nobed/") and "annotated" in k     # MyVariant.info answers can change
-          keys = [k for k in set(L) | set(W) if not any(x in k for x in linux_only) and not online(k)]
+          inputs = ("idat_sheet.tsv",)                                           # list of input paths handed to R, not a result
+          keys = [k for k in set(L) | set(W) if not any(x in k for x in linux_only + inputs) and not online(k)]
           od = [k for k in keys if L.get(k) != W.get(k)]
+          # DEG tables: iterative fits differ in the last bits between OS math libraries. They must still
+          # have identical genes, order and calls, and every number within a relative 1e-6.
+          import sys; sys.path.insert(0, "src/tests/integration"); from compare_tables import same
+          for k in [k for k in od if "/rna/deg/" in k and k.endswith(".tsv")]:
+              sc, fn = k.split("/")[0], k.rsplit("/", 1)[1]
+              ok, why = same(f"options-Linux/optdeg/{sc}/{fn}", f"options-Windows/optdeg/{sc}/{fn}")
+              print(("TOLERANCE OK " if ok else "TOLERANCE FAIL ") + k + ": " + why)
+              if ok: od.remove(k)
           print(f"all-options: {len(keys)} shared output files compared; {len(od)} differ")
           for k in sorted(od): print("DIFF", k)
           bad += od
