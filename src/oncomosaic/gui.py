@@ -28,7 +28,7 @@ from .gui_widgets import AuroraSidebar, GlowCard, Legend, StatTile
 from . import gui_theme
 from .gui_theme import C
 
-COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix"]
+COLS = ["sample", "patient", "type", "assay", "fastq_1", "fastq_2", "idat_prefix", "condition"]
 
 # Palette: ink sidebar, paper workspace; one colour per omics layer (matches the icon)
 INK, INK2, PAPER, CARD, LINE = "#14213d", "#1d2d50", "#f6f1e7", "#fffdf8", "#e3dccb"
@@ -375,12 +375,15 @@ class Main(QMainWindow):
         v.addLayout(bar)
 
         self.table = QTableWidget(0, len(COLS)); self.table.setHorizontalHeaderLabels(
-            ["Sample", "Patient", "Type", "Assay", "FASTQ R1", "FASTQ R2", "IDAT prefix"])
+            ["Sample", "Patient", "Type", "Assay", "FASTQ R1", "FASTQ R2", "IDAT prefix", "Group (DEG)"])
+        self.table.horizontalHeaderItem(7).setToolTip(
+            "Optional RNA-seq comparison group, e.g. control / knockdown. Empty: tumor vs normal.")
         hh = self.table.horizontalHeader()
         for c, cw in enumerate((125, 85, 70, 80)):
             hh.setSectionResizeMode(c, QHeaderView.Interactive); self.table.setColumnWidth(c, cw)
         for c in range(4, 7):
             hh.setSectionResizeMode(c, QHeaderView.Stretch)
+        hh.setSectionResizeMode(7, QHeaderView.Interactive); self.table.setColumnWidth(7, 110)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setMinimumHeight(260)
@@ -413,7 +416,7 @@ class Main(QMainWindow):
     def add_row(self, values=None):
         self.table.blockSignals(True)
         r = self.table.rowCount(); self.table.insertRow(r)
-        for c, val in enumerate(values or ["", "", "tumor", "WES", "", "", ""]):
+        for c, val in enumerate(values or ["", "", "tumor", "WES", "", "", "", ""]):
             self.table.setItem(r, c, QTableWidgetItem(str(val)))
         self.table.blockSignals(False)
         self._restyle()
