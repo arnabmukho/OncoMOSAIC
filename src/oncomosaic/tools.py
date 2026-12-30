@@ -53,6 +53,8 @@ def find(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
+    if os.environ.get("ONCOMOSAIC_DRY_RUN") == "1":   # a preview only prints commands
+        return name
     raise FileNotFoundError(f"required tool '{name}' not found in {bundle_dir()/'bin'} or PATH")
 
 

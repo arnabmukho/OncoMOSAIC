@@ -117,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyError as e:
         logging.error("%s", e.args[0]); return 2
     sheet = samplesheet.load(a.samplesheet, check_files=not a.dry_run)
+    if a.dry_run:
+        os.environ["ONCOMOSAIC_DRY_RUN"] = "1"      # tools not downloaded yet are printed by name
     out = Path(a.outdir).resolve()
     if a.data_dir:
         os.environ["ONCOMOSAIC_HOME"] = str(Path(a.data_dir).resolve())
@@ -162,12 +164,13 @@ def main(argv: list[str] | None = None) -> int:
         reference.install(packs)
         if bed and assays & {"WES", "WGS", "TARGETED"}:
             reference.prepare_known_sites(Path(bed), out / "work", padding=max(1000, cfg["interval_padding"]))
-    (out / "run_config.json").write_text(json.dumps(cfg, indent=2, default=str))
+    if not a.dry_run:                     # a preview must not overwrite the settings of the last real run
+        (out / "run_config.json").write_text(json.dumps(cfg, indent=2, default=str))
     pipeline.build(sheet, cfg, reference, out, dry_run=a.dry_run).run()
     if not a.dry_run and not a.tmp:          # our own scratch folder: leave nothing behind after a good run
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
-    logging.info("finished: %s", out)
+    logging.info("preview finished: nothing was run or written" if a.dry_run else "finished: %s", *([] if a.dry_run else [out]))
     return 0
 
 

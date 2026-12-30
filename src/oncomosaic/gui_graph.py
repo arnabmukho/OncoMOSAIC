@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from .gui_theme import C, base_rgb
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QRadialGradient
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView
@@ -223,10 +223,14 @@ class Node(QGraphicsObject):
         return super().itemChange(change, value)
 
     def mousePressEvent(self, e):
+        self._press = e.scenePos()
         self.setCursor(Qt.ClosedHandCursor); super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e):
         self.setCursor(Qt.OpenHandCursor); super().mouseReleaseEvent(e)
+        moved = (e.scenePos() - getattr(self, "_press", e.scenePos())).manhattanLength()
+        if moved < 5 and getattr(self, "on_click", None):      # a click, not a drag
+            self.on_click(self)
 
 
 class Station(Node):
@@ -253,6 +257,9 @@ class Station(Node):
     def paint(self, p, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
         dim = not self.active
+        if getattr(self, "selected", False):
+            p.setPen(QPen(C("#3a86c8"), 2.2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(0, 0), R + 9, R + 9)
         if self.state == RUNNING:
             for k, base in ((0, 1.0), (1, 0.5)):
                 ph = (self.pulse / (2 * math.pi) + k * 0.5) % 1.0
@@ -423,6 +430,8 @@ class FileBadge(Node):
 
 
 class PipelineGraph(QGraphicsView):
+    stepClicked = Signal(str)          # station id
+
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self))
@@ -446,6 +455,7 @@ class PipelineGraph(QGraphicsView):
         sc = self.scene()
         for sid, line, label, x, y, where, pre in STATIONS:
             s = Station(sid, line, label, where); s.setPos(x, y); s.home = QPointF(x, y)
+            s.on_click = lambda st: self.select(st.sid)
             sc.addItem(s); self.items_[sid] = s; self.prefix[sid] = pre
         for fid, label, x, y, line in FILES:
             f = FileBadge(fid, label, line); f.setPos(x, y); f.home = QPointF(x, y)
@@ -520,20 +530,36 @@ class PipelineGraph(QGraphicsView):
     def _stations(self):
         return {k: v for k, v in self.items_.items() if isinstance(v, Station)}
 
-    def task_started(self, task: str, already_done=False):
-        st = self._stations()
-        for sid in self.current:
-            if st[sid].state == RUNNING:
-                st[sid].set_state(DONE)
+    def stations_of(self, task: str) -> list[str]:
+        """The map station(s) a pipeline task belongs to (longest matching prefix within its lane)."""
         lane = self._lane_of(task)
         best = {}
-        for sid, s_ in st.items():
+        for sid, s_ in self._stations().items():
             if lane is None or s_.line == lane:
                 m = max((len(px) for px in self.prefix[sid] if task.startswith(px)), default=0)
                 if m:
                     best[sid] = m
         top = max(best.values(), default=0)
-        hits = [sid for sid, m in best.items() if m == top]
+        return [sid for sid, m in best.items() if m == top]
+
+    def label_of(self, sid: str) -> str:
+        return self._stations()[sid].label.replace("\n", " · ")
+
+    def state_of(self, sid: str) -> str:
+        return self._stations()[sid].state
+
+    def select(self, sid: str | None):
+        for k, s_ in self._stations().items():
+            s_.selected = k == sid; s_.update()
+        if sid:
+            self.stepClicked.emit(sid)
+
+    def task_started(self, task: str, already_done=False):
+        st = self._stations()
+        for sid in self.current:
+            if st[sid].state == RUNNING:
+                st[sid].set_state(DONE)
+        hits = self.stations_of(task)
         for sid in hits:
             if st[sid].state != FAILED:
                 st[sid].set_state(DONE if already_done else RUNNING)

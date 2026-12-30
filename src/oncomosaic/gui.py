@@ -11,13 +11,13 @@ from pathlib import Path
 
 import psutil
 import yaml
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPixmap, QTextCursor
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPixmap, QTextCursor
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QSpinBox, QDoubleSpinBox, QStackedWidget, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTabWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import __version__, samplesheet
 from .config import load_config
@@ -81,8 +81,13 @@ QHeaderView::section {{ background: #f1eadb; border: none; border-bottom: 1px so
     font-weight: 600; color: #5d574b; }}
 #console {{ background: #10172a; color: #cfe3ff; border-radius: 10px; padding: 10px;
     font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 9pt; }}
-QListWidget#steps {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
-QListWidget#steps::item {{ padding: 5px 4px; }}
+#chip {{ background: {PAPER}; border: 1px solid {LINE}; border-radius: 13px; padding: 4px 13px; font-size: 9pt; }}
+#chip:hover {{ border-color: {DNA}; }}
+#chip:checked {{ background: {DNA}; border-color: {DNA}; color: white; font-weight: 600; }}
+QTabWidget#logtabs::pane {{ border: none; }}
+QTabBar::tab {{ background: transparent; border: none; border-bottom: 2px solid transparent; padding: 6px 14px;
+    color: {MUTED}; }}
+QTabBar::tab:selected {{ color: {INK}; border-bottom: 2px solid {ACCENT}; font-weight: 600; }}
 QProgressBar {{ background: #ebe3d2; border: none; border-radius: 10px; text-align: center; color: #14213d; font-weight: 600; font-size: 12px; }}
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {DNA}, stop:0.5 {RNA}, stop:1 {METH});
     border-radius: 10px; }}
@@ -259,7 +264,8 @@ class Main(QMainWindow):
         self.resize(1280, 820)
         self.cfg = load_config()
         self.proc: QProcess | None = None
-        self.total_steps = 0
+        self.pproc: QProcess | None = None
+        self.total_steps = 0; self.planned = 0
 
         root = QWidget(); h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
         self.setCentralWidget(root)
@@ -325,13 +331,9 @@ class Main(QMainWindow):
         self.refresh_colours()
 
     def refresh_colours(self):
-        """Re-colour items that carry an explicit colour (table cells, step list)."""
-        if hasattr(self, "steps"):
-            for i in range(self.steps.count()):
-                it = self.steps.item(i)
-                c = it.data(Qt.UserRole)
-                if c:
-                    it.setForeground(C(c))
+        """Re-colour widgets that carry an explicit state colour."""
+        if getattr(self, "sel_station", None):
+            self._show_station(self.sel_station, self.sel_task)
 
     def go(self, i):
         self.pages.setCurrentIndex(i)
@@ -651,54 +653,152 @@ class Main(QMainWindow):
                                 "completed step.")
         top = QHBoxLayout()
         self.run_btn = QPushButton("Start analysis"); self.run_btn.setObjectName("primary"); self.run_btn.clicked.connect(self.start)
-        self.dry_btn = QPushButton("Preview commands"); self.dry_btn.clicked.connect(lambda: self.start(dry=True))
         self.stop_btn = QPushButton("Stop"); self.stop_btn.setEnabled(False); self.stop_btn.clicked.connect(self.stop)
-        top.addWidget(self.run_btn); top.addWidget(self.dry_btn); top.addWidget(self.stop_btn); top.addStretch()
+        top.addWidget(self.run_btn); top.addWidget(self.stop_btn); top.addStretch()
         self.status = label("Ready.", "subtitle"); top.addWidget(self.status)
         v.addLayout(top)
         self.progress = QProgressBar(); self.progress.setFixedHeight(20); self.progress.setFormat("overall %p%"); self.progress.setTextVisible(True); self.progress.setAlignment(Qt.AlignCenter); v.addWidget(self.progress)
         f, l = card()
         hl = QHBoxLayout(); hl.addWidget(label("Pipeline", "cardtitle")); hl.addStretch(); hl.addWidget(Legend())
         l.addLayout(hl)
-        l.addWidget(label("Drag steps to rearrange · Ctrl + scroll to zoom · double-click the canvas to reset", "hint"))
+        l.addWidget(label("Click a step to see what it ran · drag steps to rearrange · Ctrl + scroll to zoom · "
+                          "double-click the canvas to reset", "hint"))
         self.pmap = PipelineGraph(); l.addWidget(self.pmap)
+        self.pmap.stepClicked.connect(self._station_clicked)
         v.addWidget(f)
-        split = QHBoxLayout(); split.setSpacing(16)
-        self.steps = QListWidget(); self.steps.setObjectName("steps"); self.steps.setFixedWidth(330)
-        self.steps.setToolTip("Click a step to see the exact commands it ran and their output")
-        self.steps.itemClicked.connect(self._step_details)
-        right = QVBoxLayout(); right.setSpacing(8)
-        lh = QHBoxLayout()
-        self.detail_title = label("Click a step to see its commands and output", "hint")
-        self.log_btn = QPushButton("▸ Show full log and commands"); self.log_btn.setObjectName("ghost")
-        self.log_btn.setCheckable(True); self.log_btn.toggled.connect(self._toggle_log)
-        lh.addWidget(self.detail_title, 1); lh.addWidget(self.log_btn)
-        right.addLayout(lh)
+        # step details: whatever step is picked on the map (follows the running step automatically)
+        f, l = card()
+        hd = QHBoxLayout(); hd.setSpacing(10)
+        self.dot = QLabel(); self.dot.setFixedSize(14, 14)
+        self.detail_title = label("Step details", "cardtitle")
+        self.state_chip = QLabel(""); self.state_chip.setObjectName("statechip"); self.state_chip.hide()
+        self.open_log_btn = QPushButton("Open log file"); self.open_log_btn.setObjectName("ghost")
+        self.open_log_btn.clicked.connect(self._open_step_log); self.open_log_btn.hide()
+        hd.addWidget(self.dot); hd.addWidget(self.detail_title); hd.addWidget(self.state_chip); hd.addStretch()
+        hd.addWidget(self.open_log_btn)
+        l.addLayout(hd)
+        self.detail_hint = label("Click any step on the map to see the exact commands it ran and their output. "
+                                 "During a run, the running step is shown here live.", "hint", wrap=True)
+        l.addWidget(self.detail_hint)
+        self.chip_row = QHBoxLayout(); self.chip_row.setSpacing(6); self.chip_row.addStretch()
+        l.addLayout(self.chip_row)
+        self.chip_group = QButtonGroup(self); self.chip_group.setExclusive(True)
         self.detail = QPlainTextEdit(); self.detail.setObjectName("console"); self.detail.setReadOnly(True)
-        self.detail.setMinimumHeight(200); self.detail.hide()
+        self.detail.setMinimumHeight(240); self.detail.hide()
+        l.addWidget(self.detail)
+        v.addWidget(f)
+        self.sel_station, self.sel_task, self.follow = None, None, True
+        self.task_order, self.task_state = [], {}
+        self.live = QTimer(self); self.live.timeout.connect(self._refresh_detail); self.live.start(1500)
+
+        # full log, and a preview of the planned commands (the preview changes nothing)
+        f, l = card()
+        lh = QHBoxLayout()
+        lh.addWidget(label("Log and commands", "cardtitle")); lh.addStretch()
+        self.dry_btn = QPushButton("Preview commands"); self.dry_btn.setObjectName("ghost")
+        self.dry_btn.setToolTip("List every command the current settings would run. Nothing is run or written.")
+        self.dry_btn.clicked.connect(self.preview)
+        self.log_btn = QPushButton("▸ Show"); self.log_btn.setObjectName("ghost")
+        self.log_btn.setCheckable(True); self.log_btn.toggled.connect(self._toggle_log)
+        lh.addWidget(self.dry_btn); lh.addWidget(self.log_btn)
+        l.addLayout(lh)
+        l.addWidget(label("The full run log, and the planned commands for the current settings.", "hint"))
+        self.logtabs = QTabWidget(); self.logtabs.setObjectName("logtabs"); self.logtabs.hide()
         self.log = QPlainTextEdit(); self.log.setObjectName("console"); self.log.setReadOnly(True)
-        self.log.setMinimumHeight(260); self.log.hide()
-        right.addWidget(self.detail, 1); right.addWidget(self.log, 1); right.addStretch()
-        split.addWidget(self.steps); split.addLayout(right, 1)
-        v.addLayout(split, 1)
+        self.plan = QPlainTextEdit(); self.plan.setObjectName("console"); self.plan.setReadOnly(True)
+        self.plan.setPlaceholderText("Press “Preview commands” to list what the current settings would run.")
+        for w_ in (self.log, self.plan):
+            w_.setMinimumHeight(280)
+        self.logtabs.addTab(self.log, "Run log"); self.logtabs.addTab(self.plan, "Planned commands")
+        l.addWidget(self.logtabs)
+        v.addWidget(f)
+        v.addStretch()
         return w
 
     def _toggle_log(self, on):
-        self.log.setVisible(on)
-        self.log_btn.setText("▾ Hide full log and commands" if on else "▸ Show full log and commands")
+        self.logtabs.setVisible(on)
+        self.log_btn.setText("▾ Hide" if on else "▸ Show")
 
-    def _step_details(self, item):
-        name = item.data(Qt.UserRole + 1)
-        if not name:
+    # ---------------- step details ----------------
+    def _task_label(self, name: str) -> str:
+        samples = sorted((self.table.item(r, 0).text().strip() for r in range(self.table.rowCount())
+                          if self.table.item(r, 0)), key=len, reverse=True)
+        for sm in samples:
+            if sm and sm in name:
+                rest = name[name.index(sm):].replace("_vs_", " vs ").replace(".filtered", "")
+                return rest.replace(".", " · ")
+        return name.replace("_", " ")
+
+    def _tasks_for(self, sid):
+        names = list(self.task_order)
+        logs = Path(self.outdir.text()) / "logs"
+        if logs.is_dir():                         # steps of an earlier run in this results folder
+            names += sorted(p.stem for p in logs.glob("*.log") if p.stem not in names)
+        return [n for n in names if sid in self.pmap.stations_of(n)]
+
+    def _station_clicked(self, sid):
+        self.follow = False                       # the user chose a step: stop following the running one
+        self._show_station(sid)
+
+    def _show_station(self, sid, task=None):
+        self.sel_station = sid
+        tasks = self._tasks_for(sid)
+        st = self.pmap.state_of(sid)
+        col = {"running": "#f2b632", "done": "#2f9e62", "failed": "#d64541"}.get(st, "#b9b4a8")
+        txt = {"running": "running", "done": "completed", "failed": "failed"}.get(st, "waiting")
+        self.dot.setStyleSheet(f"background: {col}; border-radius: 7px;")
+        self.detail_title.setText(self.pmap.label_of(sid))
+        self.state_chip.setText(txt); self.state_chip.show()
+        self.state_chip.setStyleSheet(f"background: {col}; color: white; border-radius: 9px; padding: 2px 10px;"
+                                      " font-weight: 600; font-size: 8.5pt;")
+        for b in self.chip_group.buttons():           # remove the previous step's job chips right away
+            self.chip_group.removeButton(b); self.chip_row.removeWidget(b)
+            b.hide(); b.setParent(None); b.deleteLater()
+        if len(tasks) > 1:                            # one chip per job (sample / pair); none for a single job
+            for i, t in enumerate(tasks):
+                b = QPushButton(self._task_label(t)); b.setObjectName("chip"); b.setCheckable(True)
+                b.setProperty("task", t)
+                b.clicked.connect(lambda _=False, t=t: self._show_task(t))
+                self.chip_group.addButton(b); self.chip_row.insertWidget(i, b)
+        if not tasks:
+            self.sel_task = None
+            self.detail_hint.setText("This step has not started yet. Its commands and output appear here once it runs; "
+                                     "use “Preview commands” below to see what it will run.")
+            self.detail.hide(); self.open_log_btn.hide()
             return
-        f = Path(self.outdir.text()) / "logs" / f"{name}.log"
-        self.detail_title.setText(f"Step: {name.replace('_', ' ')}   ·   {f}")
+        pick = task if task in tasks else (self.sel_task if self.sel_task in tasks else tasks[-1])
+        self.detail_hint.setText(f"{len(tasks)} jobs in this step, one per sample or pair. Pick one to see its "
+                                 "commands and output." if len(tasks) > 1 else
+                                 f"Commands and output of {self._task_label(pick)}.")
+        self._show_task(pick)
+
+    def _show_task(self, t):
+        self.sel_task = t
+        for b in self.chip_group.buttons():
+            b.setChecked(b.property("task") == t)
+        self.detail.show(); self.open_log_btn.show()
+        self._refresh_detail(force=True)
+
+    def _refresh_detail(self, force=False):
+        t = self.sel_task
+        if not t or (not force and self.task_state.get(t) != "running"):
+            return
+        f = Path(self.outdir.text()) / "logs" / f"{t}.log"
         if f.exists():
-            txt = f.read_text(errors="replace")
-            self.detail.setPlainText(txt[-200_000:] or "(this step has not written anything yet)")
+            txt = f.read_text(encoding="utf-8", errors="replace")[-200_000:] or "(no output yet)"
         else:
-            self.detail.setPlainText("No log yet: this step has not started.")
-        self.detail.show()
+            txt = "No log yet: this job has not started."
+        bar = self.detail.verticalScrollBar(); at_end = bar.value() >= bar.maximum() - 4
+        if txt != self.detail.toPlainText():
+            self.detail.setPlainText(txt)
+            if at_end or force:
+                bar.setValue(bar.maximum())
+
+    def _open_step_log(self):
+        if self.sel_task:
+            f = Path(self.outdir.text()) / "logs" / f"{self.sel_task}.log"
+            if f.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(f)))
 
     # ------------------------------------------------------------------ results
     def _results_page(self):
@@ -725,8 +825,10 @@ class Main(QMainWindow):
     def _launch(self, args, page=2):
         if self.proc:
             return
-        self.log.clear(); self.steps.clear(); self.progress.setValue(0); self.total_steps = 0
+        self.log.clear(); self.progress.setValue(0); self.total_steps = 0
         self.planned = 0; self.finished_steps = 0
+        self.task_order, self.task_state, self.follow = [], {}, True
+        self.sel_station = self.sel_task = None; self.pmap.select(None)
         lanes, smap = set(), {}
         for r in range(self.table.rowCount()):
             a = (self.table.item(r, 3).text() if self.table.item(r, 3) else "").upper()
@@ -753,31 +855,73 @@ class Main(QMainWindow):
         d = self.datadir.text().strip() if hasattr(self, "datadir") else ""
         return Path(d) if d else home_for(Path(self.outdir.text()))
 
-    def start(self, dry=False):
-        if not self.validate(quiet=True):
-            return
-        out = Path(self.outdir.text()); out.mkdir(parents=True, exist_ok=True)
-        cfgfile = out / "analysis_settings.yaml"
+    def _run_args(self, settings_dir: Path):
+        out = Path(self.outdir.text())
+        settings_dir.mkdir(parents=True, exist_ok=True)
+        cfgfile = settings_dir / "analysis_settings.yaml"
         cfgfile.write_text(yaml.safe_dump(self.user_config(), sort_keys=False))
-        sheet = out / "samplesheet.csv"; self.write_sheet(str(sheet))
-        if not self.sheet_path.text().strip():
-            self.sheet_path.setText(str(sheet))
         args = ["run", self.sheet_path.text(), "-o", str(out), "-c", str(cfgfile)]
         if self.datadir.text().strip():
             args += ["--data-dir", self.datadir.text().strip()]
-        self._launch(args + (["--dry-run"] if dry else []))
-        if dry:
-            self.log_btn.setChecked(True)          # the preview is the log: show it
+        return args
+
+    def start(self):
+        if not self.validate(quiet=True):
+            return
+        out = Path(self.outdir.text()); out.mkdir(parents=True, exist_ok=True)
+        args = self._run_args(out)
+        sheet = out / "samplesheet.csv"
+        if Path(self.sheet_path.text()).resolve() != sheet.resolve():
+            self.write_sheet(str(sheet))
+        self._launch(args)
+
+    def preview(self):
+        """List the commands the current settings would run. Runs nothing, writes no results, logs or map state."""
+        if self.proc or getattr(self, "pproc", None):
+            return
+        if not self.validate(quiet=True):
+            return
+        import tempfile
+        out = Path(self.outdir.text())
+        made = [d for d in (out, out / "tmp", out / "logs") if not d.exists()]   # remove again afterwards
+        out.mkdir(parents=True, exist_ok=True)                    # stay on the drive the user chose
+        self._pdir = Path(tempfile.mkdtemp(prefix=".preview-", dir=out))
+        args = self._run_args(self._pdir) + ["--dry-run"]
+        self.plan.setPlainText("Working out the commands for the current settings…\n")
+        self.log_btn.setChecked(True); self.logtabs.setCurrentWidget(self.plan)
+        self.dry_btn.setEnabled(False)
+        self.pproc = QProcess(self); self.pproc.setProcessChannelMode(QProcess.MergedChannels)
+
+        def done(code, _status):
+            txt = bytes(self.pproc.readAll()).decode(errors="replace")
+            keep = [re.sub(r"^\S+ \S+ INFO ", "", ln) for ln in txt.splitlines()
+                    if " would run " in ln or "    $ " in ln or "(python)" in ln or "skip (done)" in ln
+                    or " ERROR " in ln or " WARNING " in ln]
+            n = sum(" would run " in ln for ln in txt.splitlines())
+            head = (f"Planned commands for the current settings: {n} step(s) still to run. Nothing was run or written.\n\n"
+                    if code == 0 else f"The preview stopped (exit code {code}):\n\n")
+            self.plan.setPlainText(head + "\n".join(keep if code == 0 else txt.splitlines()[-40:]))
+            self.pproc = None; self.dry_btn.setEnabled(self.proc is None)
+            import shutil
+            shutil.rmtree(self._pdir, ignore_errors=True)
+            for d in reversed(made):                              # only empty folders the preview itself created
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+
+        self.pproc.finished.connect(done)
+        cmd = cli_command() + args
+        self.pproc.start(cmd[0], cmd[1:])
 
     def stop(self):
         if self.proc:
             self.proc.kill()
 
-    def _step(self, text, colour, glyph, task=None):
-        it = QListWidgetItem(f"{glyph}  {text}"); it.setForeground(C(colour)); it.setData(Qt.UserRole, colour)
-        it.setData(Qt.UserRole + 1, task)
-        self.steps.addItem(it)
-        self.steps.scrollToBottom()
+    def _mark(self, task, state):
+        if task not in self.task_state:
+            self.task_order.append(task)
+        self.task_state[task] = state
 
     def _read(self):
         chunk = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
@@ -788,25 +932,54 @@ class Main(QMainWindow):
                 self.planned = int(m.group(1))
             m = re.search(r"INFO (run|skip \(done\)) (\S+)", line)
             if m:
-                done = m.group(1) != "run"
-                self._step(m.group(2).replace("_", " "), MUTED if done else INK, "✓" if done else "●", m.group(2))
-                self.pmap.task_started(m.group(2), already_done=done)
+                done, task = m.group(1) != "run", m.group(2)
+                for t, st in self.task_state.items():
+                    if st == "running":
+                        self.task_state[t] = "done"
+                self._mark(task, "done" if done else "running")
+                self.pmap.task_started(task, already_done=done)
                 self.total_steps += 1
                 if self.planned:
                     self.progress.setValue(int(100 * (self.total_steps - (0 if done else 1)) / self.planned))
-            elif "installing reference pack" in line or "known sites ready" in line:
-                self._step(line.split("INFO", 1)[-1].strip(), METH, "⛁")
+                if not done:
+                    self.status.setText(f"Running: {self._task_label(task)}  ·  step {self.total_steps} of "
+                                        f"{self.planned or '?'}")
+                    if self.follow:                       # show the running job live
+                        hits = self.pmap.stations_of(task)
+                        if hits:
+                            self.pmap.select(None)
+                            for s_ in self.pmap._stations().values():
+                                s_.selected = s_.sid == hits[0]; s_.update()
+                            self._show_station(hits[0], task)
+                elif self.sel_station:
+                    self._show_station(self.sel_station, self.sel_task)
+            elif ("first use: downloading" in line or "installing reference pack" in line
+                  or "known sites ready" in line or "Linux tools:" in line):
+                msg = line.split("INFO", 1)[-1].strip()
+                self.status.setText("⛁  " + msg[0].upper() + msg[1:] + "  (one time)")
 
     def _done(self, code, _status):
         ok = code == 0
+        for t, st in self.task_state.items():
+            if st == "running":
+                self.task_state[t] = "done" if ok else "failed"
         self.progress.setValue(100 if ok else self.progress.value())
-        self.status.setText("Finished. Results are in the results folder." if ok else f"Stopped (exit code {code}). See the log.")
-        self._step("finished" if ok else "stopped", NORMAL if ok else TUMOR, "★" if ok else "✕")
+        self.status.setText("Finished. Results are in the results folder." if ok else f"Stopped (exit code {code}). The failed step is shown below.")
         self.pmap.finished(ok)
         if hasattr(self, "results"):
             self.results.open(self.outdir.text())
-        if not ok:
-            self.log_btn.setChecked(True)
+        failed = [t for t, st in self.task_state.items() if st == "failed"]
+        if failed:                                   # open the failed job straight away
+            hits = self.pmap.stations_of(failed[-1])
+            if hits:
+                self.pmap.select(None)
+                for s_ in self.pmap._stations().values():
+                    s_.selected = s_.sid == hits[0]; s_.update()
+                self._show_station(hits[0], failed[-1])
+        elif not ok:
+            self.log_btn.setChecked(True); self.logtabs.setCurrentWidget(self.log)
+        elif self.sel_station:
+            self._show_station(self.sel_station, self.sel_task)
         self.proc = None; self.stop_btn.setEnabled(False)
         for b in (self.run_btn, self.dry_btn, self.ref_btn):
             b.setEnabled(True)

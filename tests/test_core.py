@@ -64,6 +64,30 @@ def test_dry_run_graph(tmp_path, monkeypatch):
     assert "haplotypecaller_T1" not in names      # germline only from the matched normal
 
 
+def test_dry_run_writes_nothing(tmp_path, monkeypatch, caplog):
+    """A preview prints every command but never overwrites the logs of a real run."""
+    import logging
+    monkeypatch.setattr("oncomosaic.tools.find", lambda n: n)
+    for mod in ("dna", "rna", "preprocess"):
+        monkeypatch.setattr(f"oncomosaic.workflows.{mod}.find", lambda n: n)
+    monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
+    monkeypatch.setattr("oncomosaic.workflows.methylation.rscript", lambda s: ["R"])
+    monkeypatch.setattr("oncomosaic.workflows.preprocess.fastqc", lambda *a: ["fastqc"])
+    cfg = load_config(overrides={"threads": 2, "max_memory_gb": 8})
+    sh = samplesheet.load(write(tmp_path), check_files=False)
+    out = tmp_path / "out"
+    (out / "logs").mkdir(parents=True)
+    real = out / "logs" / "bwa_T1.log"
+    real.write_text("real output of the last run\n")
+    r = pipeline.build(sh, cfg, Reference(cfg, tmp_path / "ref"), out, dry_run=True)
+    with caplog.at_level(logging.INFO):
+        r.run()
+    assert real.read_text() == "real output of the last run\n"
+    assert sorted(p.name for p in (out / "logs").iterdir()) == ["bwa_T1.log"]
+    assert "would run bwa_T1" in caplog.text and "    $ " in caplog.text
+    assert not any(m.startswith("run ") for m in caplog.messages)
+
+
 def test_mode_germline_only(tmp_path, monkeypatch):
     monkeypatch.setattr("oncomosaic.workflows.dna.java_jar", lambda j: ["java", "-jar", j])
     for mod in ("dna", "rna", "preprocess"):

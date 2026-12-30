@@ -40,7 +40,8 @@ class Runner:
         self.dry = dry_run
         self.tasks: list[Task] = []
         self.logdir = outdir / "logs"
-        self.logdir.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            self.logdir.mkdir(parents=True, exist_ok=True)
 
     def add(self, task: Task) -> Task:
         self.tasks.append(task)
@@ -63,7 +64,17 @@ class Runner:
                 finished.add(t.name)
                 continue
             missing = [p for p in t.inputs if not p.exists()]
-            if missing and not self.dry:
+            if self.dry:                      # preview: print the commands, write nothing (real logs stay intact)
+                log.info("would run %s", t.name)
+                for c in t.cmds:
+                    if callable(c):
+                        log.info("    (python) %s", getattr(c, "__name__", c))
+                    else:
+                        stages = list(c) if isinstance(c, Pipe) else [c]
+                        log.info("    $ %s", " | ".join(" ".join(map(str, x)) for x in stages))
+                finished.add(t.name)
+                continue
+            if missing:
                 raise TaskError(f"{t.name}: missing inputs {missing}")
             log.info("run %s", t.name)
             for o in t.outputs:
